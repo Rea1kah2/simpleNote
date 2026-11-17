@@ -526,6 +526,9 @@ fun SettingsScreen(
     if (showSetPasswordDialog) {
         AlertDialog(
             onDismissRequest = { showSetPasswordDialog = false },
+            containerColor = CardSurface,
+            titleContentColor = CharcoalInk,
+            textContentColor = StoneMuted,
             title = { Text("Buat Sandi Rahasia", fontWeight = FontWeight.Bold) },
             text = {
                 Column {
@@ -577,23 +580,30 @@ fun SettingsScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    if (newPasswordInput.isBlank()) {
-                        passwordErrorMsg = "Sandi tidak boleh kosong"
-                    } else if (newPasswordInput != confirmPasswordInput) {
-                        passwordErrorMsg = "Konfirmasi sandi tidak cocok"
-                    } else {
-                        onSetDeletePassword(newPasswordInput)
-                        showSetPasswordDialog = false
-                        showFinalConfirmResetDialog = true
-                    }
-                }) {
-                    Text("Simpan & Lanjut", color = TerracottaPrimary, fontWeight = FontWeight.Bold)
+                Button(
+                    onClick = {
+                        if (newPasswordInput.isBlank()) {
+                            passwordErrorMsg = "Sandi tidak boleh kosong"
+                        } else if (newPasswordInput != confirmPasswordInput) {
+                            passwordErrorMsg = "Konfirmasi sandi tidak cocok"
+                        } else {
+                            onSetDeletePassword(newPasswordInput)
+                            showSetPasswordDialog = false
+                            showFinalConfirmResetDialog = true
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = TerracottaPrimary, contentColor = Color.White),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Simpan & Lanjut", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showSetPasswordDialog = false }) {
-                    Text("Batal", color = CharcoalInk)
+                TextButton(
+                    onClick = { showSetPasswordDialog = false },
+                    colors = ButtonDefaults.textButtonColors(contentColor = CharcoalInk)
+                ) {
+                    Text("Batal", fontWeight = FontWeight.SemiBold)
                 }
             }
         )
@@ -603,6 +613,9 @@ fun SettingsScreen(
     if (showVerifyPasswordDialog) {
         AlertDialog(
             onDismissRequest = { showVerifyPasswordDialog = false },
+            containerColor = CardSurface,
+            titleContentColor = CharcoalInk,
+            textContentColor = StoneMuted,
             title = { Text("Autentikasi Sandi", fontWeight = FontWeight.Bold) },
             text = {
                 Column {
@@ -636,20 +649,27 @@ fun SettingsScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    if (onVerifyDeletePassword(verifyPasswordInput)) {
-                        showVerifyPasswordDialog = false
-                        showFinalConfirmResetDialog = true
-                    } else {
-                        passwordErrorMsg = "Sandi salah! Periksa kembali."
-                    }
-                }) {
-                    Text("Verifikasi", color = DangerRed, fontWeight = FontWeight.Bold)
+                Button(
+                    onClick = {
+                        if (onVerifyDeletePassword(verifyPasswordInput)) {
+                            showVerifyPasswordDialog = false
+                            showFinalConfirmResetDialog = true
+                        } else {
+                            passwordErrorMsg = "Sandi salah! Periksa kembali."
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = Color.White),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Verifikasi", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showVerifyPasswordDialog = false }) {
-                    Text("Batal", color = CharcoalInk)
+                TextButton(
+                    onClick = { showVerifyPasswordDialog = false },
+                    colors = ButtonDefaults.textButtonColors(contentColor = CharcoalInk)
+                ) {
+                    Text("Batal", fontWeight = FontWeight.SemiBold)
                 }
             }
         )
@@ -659,6 +679,9 @@ fun SettingsScreen(
     if (showChangePasswordDialog) {
         AlertDialog(
             onDismissRequest = { showChangePasswordDialog = false },
+            containerColor = CardSurface,
+            titleContentColor = CharcoalInk,
+            textContentColor = StoneMuted,
             title = { Text("Ubah Sandi Rahasia", fontWeight = FontWeight.Bold) },
             text = {
                 Column {
@@ -722,26 +745,33 @@ fun SettingsScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    if (changeNewPassInput.isBlank()) {
-                        passwordErrorMsg = "Sandi baru tidak boleh kosong"
-                    } else if (changeNewPassInput != changeConfirmPassInput) {
-                        passwordErrorMsg = "Konfirmasi sandi baru tidak cocok"
-                    } else {
-                        val success = onChangeDeletePassword(oldPasswordInput, changeNewPassInput)
-                        if (success) {
-                            showChangePasswordDialog = false
+                Button(
+                    onClick = {
+                        if (changeNewPassInput.isBlank()) {
+                            passwordErrorMsg = "Sandi baru tidak boleh kosong"
+                        } else if (changeNewPassInput != changeConfirmPassInput) {
+                            passwordErrorMsg = "Konfirmasi sandi baru tidak cocok"
                         } else {
-                            passwordErrorMsg = "Sandi lama tidak sesuai"
+                            val success = onChangeDeletePassword(oldPasswordInput, changeNewPassInput)
+                            if (success) {
+                                showChangePasswordDialog = false
+                            } else {
+                                passwordErrorMsg = "Sandi lama tidak sesuai"
+                            }
                         }
-                    }
-                }) {
-                    Text("Simpan", color = TerracottaPrimary, fontWeight = FontWeight.Bold)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = TerracottaPrimary, contentColor = Color.White),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Simpan", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showChangePasswordDialog = false }) {
-                    Text("Batal", color = CharcoalInk)
+                TextButton(
+                    onClick = { showChangePasswordDialog = false },
+                    colors = ButtonDefaults.textButtonColors(contentColor = CharcoalInk)
+                ) {
+                    Text("Batal", fontWeight = FontWeight.SemiBold)
                 }
             }
         )
@@ -751,19 +781,29 @@ fun SettingsScreen(
     if (showFinalConfirmResetDialog) {
         AlertDialog(
             onDismissRequest = { showFinalConfirmResetDialog = false },
+            containerColor = CardSurface,
+            titleContentColor = CharcoalInk,
+            textContentColor = StoneMuted,
             title = { Text("Hapus Semua Data?", fontWeight = FontWeight.Bold) },
             text = { Text("Sandi terverifikasi. Apakah kamu yakin ingin menghapus SELURUH catatan transaksi secara permanen?") },
             confirmButton = {
-                TextButton(onClick = {
-                    showFinalConfirmResetDialog = false
-                    onResetData()
-                }) {
-                    Text("Hapus Permanen", color = DangerRed, fontWeight = FontWeight.Bold)
+                Button(
+                    onClick = {
+                        showFinalConfirmResetDialog = false
+                        onResetData()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = Color.White),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Hapus Permanen", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showFinalConfirmResetDialog = false }) {
-                    Text("Batal", color = CharcoalInk)
+                TextButton(
+                    onClick = { showFinalConfirmResetDialog = false },
+                    colors = ButtonDefaults.textButtonColors(contentColor = CharcoalInk)
+                ) {
+                    Text("Batal", fontWeight = FontWeight.SemiBold)
                 }
             }
         )

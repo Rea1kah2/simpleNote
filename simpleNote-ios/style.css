@@ -8,12 +8,19 @@
   --sn-surface: #FFFFFF;
   --sn-ink: #1C1917;
   --sn-ink-sec: #78716C;
+  --sn-stone-muted: #78716C;
   --sn-accent: #C1440E;
   --sn-accent-soft: #FEF3EE;
+  --terracotta-primary: #C1440E;
   --sn-income: #059669;
   --sn-income-light: #ECFDF5;
   --sn-income-dark: #047857;
   --sn-income-muted: #065F46;
+  --emerald-primary: #059669;
+  --emerald-dark: #047857;
+  --sn-danger: #DC2626;
+  --sn-danger-dark: #B91C1C;
+  --sn-danger-soft: #FEE2E2;
   --sn-border: #E8E0D8;
   --sn-bar: #D97706;
   --sn-radius-sm: 8px;
@@ -64,13 +71,14 @@ input {
 
 /* Header */
 .app-header {
-  padding-top: calc(var(--safe-top) + 12px);
-  padding-bottom: 8px;
+  padding-top: calc(max(var(--safe-top), 20px) + 20px);
+  padding-bottom: 12px;
   padding-left: 20px;
   padding-right: 20px;
   background: var(--sn-canvas);
   border-bottom: 1px solid rgba(220, 214, 203, 0.4);
-  z-index: 10;
+  position: relative;
+  z-index: 20;
 }
 
 .header-content-split {
@@ -1755,30 +1763,38 @@ input {
   flex: 1;
   height: 48px;
   border-radius: 14px;
-  background: var(--sn-surface);
-  border: 1px solid var(--sn-border);
+  background: #F3EFEA;
+  border: 1px solid #D6CFC7;
   font-size: 14px;
   font-weight: 600;
   color: var(--sn-ink);
   cursor: pointer;
-  transition: opacity 0.15s ease;
+  transition: opacity 0.15s ease, transform 0.1s ease;
 }
 
 .confirm-btn-proceed {
   flex: 1.4;
   height: 48px;
   border-radius: 14px;
-  background: var(--sn-accent);
+  background: var(--sn-accent, #C1440E);
   border: none;
   font-size: 14px;
   font-weight: 700;
-  color: #fff;
+  color: #FFFFFF;
+  box-shadow: 0 4px 12px rgba(193, 68, 14, 0.24);
   cursor: pointer;
-  transition: opacity 0.15s ease;
+  transition: opacity 0.15s ease, transform 0.1s ease;
+}
+
+.confirm-btn-proceed.income {
+  background: var(--sn-income, #059669);
+  box-shadow: 0 4px 12px rgba(5, 150, 105, 0.24);
 }
 
 .confirm-btn-proceed.danger {
-  background: var(--sn-danger);
+  background: var(--sn-danger, #DC2626);
+  color: #FFFFFF;
+  box-shadow: 0 4px 12px rgba(220, 38, 38, 0.28);
 }
 
 .confirm-btn-cancel:active,
@@ -1855,7 +1871,9 @@ input {
 }
 
 .auth-submit-btn.danger {
-  background: var(--sn-danger);
+  background: var(--sn-danger, #DC2626);
+  color: #FFFFFF;
+  box-shadow: 0 4px 12px rgba(220, 38, 38, 0.25);
 }
 
 .auth-submit-btn:active {

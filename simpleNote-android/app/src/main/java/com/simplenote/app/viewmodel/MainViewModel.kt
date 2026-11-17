@@ -119,7 +119,7 @@ class MainViewModel(
 
             // If auto-sync is on, push update in background
             if (isAutoSyncEnabled.value && cloudUrl.value.isNotBlank()) {
-                triggerBackgroundAutoSync()
+                triggerBackgroundPush()
             }
         }
     }
@@ -131,7 +131,7 @@ class MainViewModel(
             showToast(ToastType.INFO, "Perubahan Disimpan", "${expense.categoryName} diperbarui")
 
             if (isAutoSyncEnabled.value && cloudUrl.value.isNotBlank()) {
-                triggerBackgroundAutoSync()
+                triggerBackgroundPush()
             }
         }
     }
@@ -143,7 +143,7 @@ class MainViewModel(
             showToast(ToastType.DANGER, "Catatan Dihapus", "${expense.categoryName} telah dihapus")
 
             if (isAutoSyncEnabled.value && cloudUrl.value.isNotBlank()) {
-                triggerBackgroundAutoSync()
+                triggerBackgroundPush()
             }
         }
     }
@@ -173,7 +173,7 @@ class MainViewModel(
             showToast(ToastType.DANGER, "Kategori Dihapus", "Kategori \"${category.name}\" telah dihapus")
 
             if (isAutoSyncEnabled.value && cloudUrl.value.isNotBlank()) {
-                triggerBackgroundAutoSync()
+                triggerBackgroundPush()
             }
         }
     }
@@ -324,6 +324,9 @@ class MainViewModel(
         viewModelScope.launch {
             repository.deleteAllExpenses()
             showToast(ToastType.DANGER, "Data Dibersihkan", "Semua riwayat transaksi telah dihapus")
+            if (isAutoSyncEnabled.value && cloudUrl.value.isNotBlank()) {
+                triggerBackgroundPush()
+            }
         }
     }
 }

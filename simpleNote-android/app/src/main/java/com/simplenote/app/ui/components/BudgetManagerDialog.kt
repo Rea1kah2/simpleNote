@@ -235,6 +235,7 @@ fun BudgetManagerDialog(
                             categoryInputs.keys.forEach { categoryInputs[it] = "" }
                         },
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRed),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderBeige),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .weight(1f)

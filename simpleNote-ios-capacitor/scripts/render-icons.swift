@@ -1,96 +1,130 @@
+import AppKit
 import CoreGraphics
 import Foundation
-import ImageIO
-import UniformTypeIdentifiers
 
-func drawAlmiIcon(size: Int, roundedMask: Bool) -> CGImage? {
-    let cs = CGColorSpaceCreateDeviceRGB()
-    guard let ctx = CGContext(
-        data: nil,
-        width: size,
-        height: size,
-        bitsPerComponent: 8,
+func drawAlmiIcon(size: Int) -> NSBitmapImageRep {
+    let rep = NSBitmapImageRep(
+        bitmapDataPlanes: nil,
+        pixelsWide: size,
+        pixelsHigh: size,
+        bitsPerSample: 8,
+        samplesPerPixel: 4,
+        hasAlpha: true,
+        isPlanar: false,
+        colorSpaceName: .deviceRGB,
         bytesPerRow: 0,
-        space: cs,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-    ) else { return nil }
+        bitsPerPixel: 0
+    )!
+
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    guard let ctx = NSGraphicsContext.current?.cgContext else {
+        fatalError("No CGContext")
+    }
 
     let s = CGFloat(size)
-    let scale = s / 512.0
-
+    // Flip coordinates to match SVG top-left origin (0,0 at top-left, 512,512 at bottom-right)
     ctx.translateBy(x: 0, y: s)
-    ctx.scaleBy(x: scale, y: -scale)
+    ctx.scaleBy(x: s / 512.0, y: -s / 512.0)
 
-    let warmPaper = CGColor(red: 250.0/255.0, green: 247.0/255.0, blue: 242.0/255.0, alpha: 1.0)
-    let borderBeige = CGColor(red: 231.0/255.0, green: 224.0/255.0, blue: 214.0/255.0, alpha: 1.0)
-    let terracotta = CGColor(red: 193.0/255.0, green: 68.0/255.0, blue: 14.0/255.0, alpha: 1.0)
-    let emerald = CGColor(red: 5.0/255.0, green: 150.0/255.0, blue: 105.0/255.0, alpha: 1.0)
+    // 1. Warm Sand Background (#F3ECE1)
+    ctx.setFillColor(CGColor(srgbRed: 243/255, green: 236/255, blue: 225/255, alpha: 1.0))
+    ctx.fill(CGRect(x: 0, y: 0, width: 512, height: 512))
 
-    if roundedMask {
-        let rect = CGRect(x: 0, y: 0, width: 512, height: 512)
-        let bgPath = CGPath(roundedRect: rect, cornerWidth: 115, cornerHeight: 115, transform: nil)
-        ctx.addPath(bgPath)
-        ctx.setFillColor(warmPaper)
-        ctx.fillPath()
+    // 2. Subtle drop shadow circle
+    ctx.setFillColor(CGColor(srgbRed: 28/255, green: 25/255, blue: 23/255, alpha: 0.08))
+    ctx.fillEllipse(in: CGRect(x: 256 - 194, y: 260 - 194, width: 388, height: 388))
 
-        let borderRect = CGRect(x: 10, y: 10, width: 492, height: 492)
-        let borderPath = CGPath(roundedRect: borderRect, cornerWidth: 105, cornerHeight: 105, transform: nil)
-        ctx.addPath(borderPath)
-        ctx.setStrokeColor(borderBeige)
-        ctx.setLineWidth(6)
-        ctx.strokePath()
-    } else {
-        ctx.setFillColor(warmPaper)
-        ctx.fill(CGRect(x: 0, y: 0, width: 512, height: 512))
-    }
+    // 3. Clipped Circular Medallion (center 256,256, r=192)
+    ctx.saveGState()
+    ctx.addEllipse(in: CGRect(x: 256 - 192, y: 256 - 192, width: 384, height: 384))
+    ctx.clip()
 
-    ctx.setLineCap(.round)
-    ctx.setLineJoin(.round)
-    ctx.setLineWidth(44)
+    // Base Emerald (#059669)
+    ctx.setFillColor(CGColor(srgbRed: 5/255, green: 150/255, blue: 105/255, alpha: 1.0))
+    ctx.fill(CGRect(x: 0, y: 0, width: 512, height: 512))
 
-    let pathA = CGMutablePath()
-    pathA.move(to: CGPoint(x: 148, y: 384))
-    pathA.addLine(to: CGPoint(x: 240, y: 128))
-    pathA.addCurve(to: CGPoint(x: 272, y: 128), control1: CGPoint(x: 247, y: 110), control2: CGPoint(x: 265, y: 110))
-    pathA.addLine(to: CGPoint(x: 316, y: 250))
-    ctx.addPath(pathA)
-    ctx.setStrokeColor(terracotta)
-    ctx.strokePath()
+    // Terracotta Top-Left Segment (#C1440E)
+    let terraPath = CGMutablePath()
+    terraPath.move(to: CGPoint(x: 40, y: 40))
+    terraPath.addLine(to: CGPoint(x: 472, y: 40))
+    terraPath.addLine(to: CGPoint(x: 130, y: 472))
+    terraPath.addLine(to: CGPoint(x: 40, y: 472))
+    terraPath.closeSubpath()
+    ctx.setFillColor(CGColor(srgbRed: 193/255, green: 68/255, blue: 14/255, alpha: 1.0))
+    ctx.addPath(terraPath)
+    ctx.fillPath()
 
-    let pathCross = CGMutablePath()
-    pathCross.move(to: CGPoint(x: 196, y: 286))
-    pathCross.addLine(to: CGPoint(x: 318, y: 286))
-    pathCross.addCurve(to: CGPoint(x: 352, y: 314), control1: CGPoint(x: 336, y: 286), control2: CGPoint(x: 346, y: 298))
-    pathCross.addLine(to: CGPoint(x: 376, y: 384))
-    ctx.addPath(pathCross)
-    ctx.setStrokeColor(emerald)
-    ctx.strokePath()
+    // Warm Amber Gold Diagonal Bridge Ribbon (#D97706)
+    let amberPath = CGMutablePath()
+    amberPath.move(to: CGPoint(x: 388, y: 40))
+    amberPath.addLine(to: CGPoint(x: 472, y: 40))
+    amberPath.addLine(to: CGPoint(x: 472, y: 135))
+    amberPath.addLine(to: CGPoint(x: 185, y: 472))
+    amberPath.addLine(to: CGPoint(x: 95, y: 472))
+    amberPath.closeSubpath()
+    ctx.setFillColor(CGColor(srgbRed: 217/255, green: 119/255, blue: 6/255, alpha: 1.0))
+    ctx.addPath(amberPath)
+    ctx.fillPath()
 
-    ctx.setFillColor(emerald)
-    ctx.fillEllipse(in: CGRect(x: 356 - 22, y: 148 - 22, width: 44, height: 44))
+    // Subtle Inner Rim Highlight
+    ctx.setStrokeColor(CGColor(srgbRed: 250/255, green: 247/255, blue: 242/255, alpha: 0.22))
+    ctx.setLineWidth(6)
+    ctx.strokeEllipse(in: CGRect(x: 256 - 188, y: 256 - 188, width: 376, height: 376))
 
-    return ctx.makeImage()
+    ctx.restoreGState()
+
+    // 4. Crisp Negative-Space Monogram "A" in Warm Paper (#FAF7F2)
+    let paperColor = CGColor(srgbRed: 250/255, green: 247/255, blue: 242/255, alpha: 1.0)
+    ctx.setFillColor(paperColor)
+
+    let aLegs = CGMutablePath()
+    aLegs.move(to: CGPoint(x: 256, y: 126))
+    aLegs.addLine(to: CGPoint(x: 158, y: 368))
+    aLegs.addLine(to: CGPoint(x: 210, y: 368))
+    aLegs.addLine(to: CGPoint(x: 256, y: 244))
+    aLegs.addLine(to: CGPoint(x: 302, y: 368))
+    aLegs.addLine(to: CGPoint(x: 354, y: 368))
+    aLegs.closeSubpath()
+    ctx.addPath(aLegs)
+    ctx.fillPath()
+
+    let crossbar = CGPath(roundedRect: CGRect(x: 196, y: 286, width: 120, height: 32), cornerWidth: 16, cornerHeight: 16, transform: nil)
+    ctx.addPath(crossbar)
+    ctx.fillPath()
+
+    ctx.fillEllipse(in: CGRect(x: 256 - 10, y: 102 - 10, width: 20, height: 20))
+
+    NSGraphicsContext.restoreGraphicsState()
+    return rep
 }
 
-func savePNG(_ image: CGImage, to path: String) {
-    let url = URL(fileURLWithPath: path)
-    guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
-        fatalError("Failed to create destination for \(path)")
+func savePNG(_ rep: NSBitmapImageRep, to path: String) throws {
+    guard let data = rep.representation(using: .png, properties: [:]) else {
+        throw NSError(domain: "IconGen", code: 1)
     }
-    CGImageDestinationAddImage(dest, image, nil)
-    if !CGImageDestinationFinalize(dest) {
-        fatalError("Failed to finalize PNG for \(path)")
-    }
+    try data.write(to: URL(fileURLWithPath: path))
+    print("Wrote \(path)")
 }
 
-let outDir = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "/tmp/almi-icons"
-try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
-savePNG(drawAlmiIcon(size: 1024, roundedMask: false)!, to: "\(outDir)/AppIcon.png")
-savePNG(drawAlmiIcon(size: 120, roundedMask: false)!, to: "\(outDir)/AppIcon60x60@2x.png")
-savePNG(drawAlmiIcon(size: 180, roundedMask: false)!, to: "\(outDir)/AppIcon60x60@3x.png")
-savePNG(drawAlmiIcon(size: 152, roundedMask: false)!, to: "\(outDir)/AppIcon76x76@2x~ipad.png")
-savePNG(drawAlmiIcon(size: 512, roundedMask: true)!, to: "\(outDir)/icon-512.png")
-savePNG(drawAlmiIcon(size: 192, roundedMask: true)!, to: "\(outDir)/icon-192.png")
-savePNG(drawAlmiIcon(size: 180, roundedMask: false)!, to: "\(outDir)/apple-touch-icon.png")
-savePNG(drawAlmiIcon(size: 180, roundedMask: false)!, to: "\(outDir)/apple-touch-icon-precomposed.png")
-print("Generated Almi PNG icons in \(outDir)")
+let args = CommandLine.arguments
+let outDir = args.count > 1 ? args[1] : "/tmp/almi-icons"
+try FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+
+let targets: [(String, Int)] = [
+    ("AppIcon.png", 1024),
+    ("AppIcon-1024.png", 1024),
+    ("AppIcon60x60@2x.png", 120),
+    ("AppIcon60x60@3x.png", 180),
+    ("AppIcon76x76@2x~ipad.png", 152),
+    ("AppIcon83.5x83.5@2x~ipad.png", 167),
+    ("icon-512.png", 512),
+    ("icon-192.png", 192),
+    ("apple-touch-icon.png", 180),
+    ("apple-touch-icon-precomposed.png", 180)
+]
+
+for (name, px) in targets {
+    let rep = drawAlmiIcon(size: px)
+    try savePNG(rep, to: "\(outDir)/\(name)")
+}

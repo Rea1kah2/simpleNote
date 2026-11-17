@@ -618,9 +618,11 @@ function idbSaveAll(storeName, items) {
 
 // MARK: - Server Sync Engine (Solves iOS Safari vs Home Screen PWA Sandbox Barrier)
 let isSyncing = false;
+let lastLocalMutationAt = 0;
 
 async function syncWithServer() {
   if (isSyncing) return;
+  if (Date.now() - lastLocalMutationAt < 6000) return;
   isSyncing = true;
 
   try {
@@ -850,6 +852,7 @@ async function loadData() {
 }
 
 function saveData() {
+  lastLocalMutationAt = Date.now();
   // Dual write: IndexedDB + localStorage (immediate UI responsiveness)
   idbSaveAll('categories', state.categories);
   idbSaveAll('expenses', state.expenses);
@@ -1113,7 +1116,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Register service worker (skip inside Capacitor native wrapper)
   if ('serviceWorker' in navigator && !isNativeCapacitor()) {
-    navigator.serviceWorker.register('sw.js?v=18').catch((err) => {
+    navigator.serviceWorker.register('sw.js?v=19').catch((err) => {
       console.log('SW registration note:', err);
     });
   }
@@ -2259,7 +2262,7 @@ function updatePasswordRowVisibility() {
 // ==========================================================================
 let activeConfirmCallback = null;
 
-function showConfirmModal({ icon = '⚠️', title = 'Konfirmasi', message, confirmText = 'Lanjutkan', isDanger = false, onConfirm }) {
+function showConfirmModal({ icon = '⚠️', title = 'Konfirmasi', message, confirmText = 'Lanjutkan', isDanger = false, isIncome = false, onConfirm }) {
   const modal = document.getElementById('modal-confirm-dialog');
   if (!modal) {
     if (confirm(message)) {
@@ -2273,6 +2276,7 @@ function showConfirmModal({ icon = '⚠️', title = 'Konfirmasi', message, conf
   const proceedBtn = document.getElementById('btn-confirm-proceed');
   proceedBtn.textContent = confirmText;
   proceedBtn.classList.toggle('danger', Boolean(isDanger));
+  proceedBtn.classList.toggle('income', Boolean(isIncome && !isDanger));
   activeConfirmCallback = onConfirm;
   modal.classList.add('open');
 }
@@ -3107,11 +3111,14 @@ function saveEditedExpense() {
   const cat = state.editCategory || state.categories[0];
   const finalIcon = state.editCustomIcon || (cat ? (cat.icon || resolveCategoryIconName(cat)) : 'sparkles');
 
+  const editingExp = state.expenses.find((e) => e.id === state.editingExpenseId);
   showConfirmModal({
     icon: '✏️',
     title: 'Simpan Perubahan?',
     message: 'Apakah kamu yakin ingin menyimpan perubahan pada transaksi ini?',
     confirmText: 'Simpan',
+    isDanger: false,
+    isIncome: Boolean(editingExp && editingExp.type === 'income'),
     onConfirm: () => {
       const idx = state.expenses.findIndex((e) => e.id === state.editingExpenseId);
       if (idx !== -1) {

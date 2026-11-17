@@ -1,10 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <rect width="512" height="512" rx="115" fill="#FAF7F2"/>
-  <rect x="10" y="10" width="492" height="492" rx="105" fill="none" stroke="#E7E0D6" stroke-width="6"/>
-  <!-- Left & Apex Terracotta Stroke of Monogram 'A' -->
-  <path d="M148 384 L240 128 C247 110 265 110 272 128 L316 250" fill="none" stroke="#C1440E" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
-  <!-- Right Leg & Interlocking Crossbar Loop in Emerald -->
-  <path d="M196 286 L318 286 C336 286 346 298 352 314 L376 384" fill="none" stroke="#059669" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
-  <!-- Accent Companion Dot -->
-  <circle cx="356" cy="148" r="22" fill="#059669"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <clipPath id="medallionClip">
+      <circle cx="256" cy="256" r="192" />
+    </clipPath>
+  </defs>
+
+  <!-- Warm Sand Background -->
+  <rect width="512" height="512" rx="115" fill="#F3ECE1" />
+
+  <!-- Outer Subtle Ring Shadow / Frame -->
+  <circle cx="256" cy="260" r="194" fill="#1C1917" fill-opacity="0.08" />
+
+  <!-- Google-Maps-Inspired Multi-Segment Circular Medallion -->
+  <g clip-path="url(#medallionClip)">
+    <!-- Base Emerald Segment (Bottom-Right: Pemasukan) -->
+    <circle cx="256" cy="256" r="192" fill="#059669" />
+
+    <!-- Terracotta Segment (Top-Left Diagonal: Pengeluaran) -->
+    <path d="M 40 40 L 472 40 L 130 472 L 40 472 Z" fill="#C1440E" />
+
+    <!-- Warm Amber Gold Diagonal Bridge Ribbon (Center: Budget / Harmony) -->
+    <path d="M 388 40 L 472 40 L 472 135 L 185 472 L 95 472 Z" fill="#D97706" />
+
+    <!-- Subtle Inner Rim Highlight -->
+    <circle cx="256" cy="256" r="188" fill="none" stroke="#FAF7F2" stroke-opacity="0.22" stroke-width="6" />
+  </g>
+
+  <!-- Crisp Negative-Space Monogram "A" in Warm Paper (#FAF7F2) -->
+  <!-- Left & Right Editorial Pillar Legs -->
+  <path d="M256 126 L158 368 H210 L256 244 L302 368 H354 L256 126 Z" fill="#FAF7F2" />
+  <!-- Rounded Pill Crossbar -->
+  <rect x="196" y="286" width="120" height="32" rx="16" fill="#FAF7F2" />
+  <!-- Subtle Leaf / Sparkle Dot at Apex -->
+  <circle cx="256" cy="102" r="10" fill="#FAF7F2" />
 </svg>

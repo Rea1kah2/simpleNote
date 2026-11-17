@@ -338,32 +338,42 @@ fun EditExpenseSheet(
     if (showConfirmSaveDialog) {
         AlertDialog(
             onDismissRequest = { showConfirmSaveDialog = false },
+            containerColor = CardSurface,
+            titleContentColor = CharcoalInk,
+            textContentColor = StoneMuted,
             title = { Text("Simpan Perubahan?", fontWeight = FontWeight.Bold) },
             text = { Text("Apakah kamu yakin ingin menyimpan perubahan pada transaksi ini?") },
             confirmButton = {
-                TextButton(onClick = {
-                    showConfirmSaveDialog = false
-                    val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
-                        timeZone = TimeZone.getTimeZone("UTC")
-                    }
-                    val nowIso = sdf.format(Date())
-                    val updated = expense.copy(
-                        amount = amountLong,
-                        categoryId = selectedCategory.id,
-                        categoryName = selectedCategory.name,
-                        categoryIcon = selectedIcon,
-                        note = note.trim(),
-                        updatedAt = nowIso,
-                        type = expense.type
-                    )
-                    onSaveEdit(updated)
-                }) {
-                    Text("Simpan", color = primaryColor, fontWeight = FontWeight.Bold)
+                Button(
+                    onClick = {
+                        showConfirmSaveDialog = false
+                        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+                            timeZone = TimeZone.getTimeZone("UTC")
+                        }
+                        val nowIso = sdf.format(Date())
+                        val updated = expense.copy(
+                            amount = amountLong,
+                            categoryId = selectedCategory.id,
+                            categoryName = selectedCategory.name,
+                            categoryIcon = selectedIcon,
+                            note = note.trim(),
+                            updatedAt = nowIso,
+                            type = expense.type
+                        )
+                        onSaveEdit(updated)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = primaryColor, contentColor = Color.White),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Simpan", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showConfirmSaveDialog = false }) {
-                    Text("Batal", color = CharcoalInk)
+                TextButton(
+                    onClick = { showConfirmSaveDialog = false },
+                    colors = ButtonDefaults.textButtonColors(contentColor = CharcoalInk)
+                ) {
+                    Text("Batal", fontWeight = FontWeight.SemiBold)
                 }
             }
         )
@@ -373,19 +383,29 @@ fun EditExpenseSheet(
     if (showConfirmDeleteDialog) {
         AlertDialog(
             onDismissRequest = { showConfirmDeleteDialog = false },
+            containerColor = CardSurface,
+            titleContentColor = CharcoalInk,
+            textContentColor = StoneMuted,
             title = { Text("Hapus Catatan?", fontWeight = FontWeight.Bold) },
             text = { Text("Apakah kamu yakin ingin menghapus catatan transaksi ini secara permanen?") },
             confirmButton = {
-                TextButton(onClick = {
-                    showConfirmDeleteDialog = false
-                    onDeleteExpense(expense)
-                }) {
-                    Text("Hapus", color = DangerRed, fontWeight = FontWeight.Bold)
+                Button(
+                    onClick = {
+                        showConfirmDeleteDialog = false
+                        onDeleteExpense(expense)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = Color.White),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Hapus", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showConfirmDeleteDialog = false }) {
-                    Text("Batal", color = CharcoalInk)
+                TextButton(
+                    onClick = { showConfirmDeleteDialog = false },
+                    colors = ButtonDefaults.textButtonColors(contentColor = CharcoalInk)
+                ) {
+                    Text("Batal", fontWeight = FontWeight.SemiBold)
                 }
             }
         )

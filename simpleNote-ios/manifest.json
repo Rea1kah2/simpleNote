@@ -1,29 +1,30 @@
 {
   "name": "Almi",
   "short_name": "Almi",
-  "description": "A gentle companion for everyday money. Jurnal arus kas harian tanpa ribet.",
-  "start_url": "/",
+  "description": "A gentle companion for everyday money.",
+  "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#F8F5F0",
-  "theme_color": "#C1440E",
+  "theme_color": "#F8F5F0",
   "orientation": "portrait",
   "icons": [
     {
-      "src": "/icon-192.png",
+      "src": "icon-192.png?v=19",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any maskable"
     },
     {
-      "src": "/icon-512.png",
+      "src": "icon-512.png?v=19",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
     },
     {
-      "src": "/apple-touch-icon.png",
-      "sizes": "180x180",
-      "type": "image/png"
+      "src": "icon.svg?v=19",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
     }
   ]
 }
