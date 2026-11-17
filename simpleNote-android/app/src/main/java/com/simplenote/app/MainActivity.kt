@@ -130,7 +130,7 @@ fun SimpleNoteApp(viewModel: MainViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "SimpleNote",
+                        text = "Almi",
                         fontSize = 19.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = CharcoalInk,

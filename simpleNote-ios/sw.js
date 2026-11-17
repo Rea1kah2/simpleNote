@@ -1,4 +1,4 @@
-const CACHE_NAME = 'simplenote-v17';
+const CACHE_NAME = 'almi-v18';
 const ASSETS = [
   '/',
   '/index.html',

@@ -1,7 +1,7 @@
 {
-  "name": "SimpleNote",
-  "short_name": "SimpleNote",
-  "description": "Jurnal pengeluaran harian zero-friction",
+  "name": "Almi",
+  "short_name": "Almi",
+  "description": "A gentle companion for everyday money. Jurnal arus kas harian tanpa ribet.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#F8F5F0",

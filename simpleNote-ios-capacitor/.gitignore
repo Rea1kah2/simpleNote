@@ -1,0 +1,6 @@
+node_modules/
+www/
+ios/App/Pods/
+build/DerivedData/
+build/*.xcarchive/
+build/Payload/

@@ -245,7 +245,7 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "Format cadangan 100% kompatibel dengan SimpleNote versi web iPhone.",
+                        text = "Format cadangan 100% kompatibel dengan Almi versi web & iPhone.",
                         fontSize = 12.sp,
                         color = StoneMuted
                     )
@@ -483,6 +483,38 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = CardSurface),
+                border = androidx.compose.foundation.BorderStroke(1.dp, BorderBeige),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "TENTANG ALMI",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = StoneMuted,
+                        letterSpacing = 0.5.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Almi",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = CharcoalInk
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "A gentle companion for everyday money.",
+                        fontSize = 12.sp,
+                        color = StoneMuted
+                    )
                 }
             }
         }
@@ -741,23 +773,23 @@ fun SettingsScreen(
 private fun shareJsonFile(context: Context, jsonContent: String) {
     try {
         val cacheDir = context.cacheDir
-        val file = File(cacheDir, "simplenote_backup_${System.currentTimeMillis() / 1000}.json")
+        val file = File(cacheDir, "almi_backup_${System.currentTimeMillis() / 1000}.json")
         file.writeText(jsonContent)
 
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "application/json"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "Cadangan SimpleNote")
+            putExtra(Intent.EXTRA_SUBJECT, "Cadangan Almi")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(shareIntent, "Bagikan Cadangan SimpleNote"))
+        context.startActivity(Intent.createChooser(shareIntent, "Bagikan Cadangan Almi"))
     } catch (e: Exception) {
         // Fallback share as plain text if file provider fails
         val textIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, jsonContent)
         }
-        context.startActivity(Intent.createChooser(textIntent, "Bagikan Cadangan SimpleNote"))
+        context.startActivity(Intent.createChooser(textIntent, "Bagikan Cadangan Almi"))
     }
 }

@@ -197,7 +197,7 @@ module.exports = async function handler(req, res) {
     );
     return res.status(200).json({
       status: "ok",
-      appName: "SimpleNote Backend",
+      appName: "Almi Backend",
       timestamp: new Date().toISOString(),
       storage: storageBackend,
       kvConnected: !!(kvUrl),

@@ -1,0 +1,21 @@
+{
+  "appId": "app.almi.ios",
+  "appName": "Almi",
+  "webDir": "www",
+  "server": {
+    "iosScheme": "capacitor",
+    "allowNavigation": ["simple-note-umber.vercel.app"]
+  },
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#F8F5F0",
+    "scrollEnabled": true
+  },
+  "plugins": {
+    "StatusBar": {
+      "overlaysWebView": true,
+      "style": "LIGHT",
+      "backgroundColor": "#F8F5F0"
+    }
+  }
+}

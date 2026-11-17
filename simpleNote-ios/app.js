@@ -508,7 +508,38 @@ function formatMonthYear(dateObj) {
   return `${months[d.getMonth()]} ${d.getFullYear()}`;
 }
 
-function triggerHaptic() {
+const CLOUD_API_ORIGIN = 'https://simple-note-umber.vercel.app';
+
+function isNativeCapacitor() {
+  return Boolean(
+    typeof window !== 'undefined' &&
+    window.Capacitor &&
+    typeof window.Capacitor.isNativePlatform === 'function' &&
+    window.Capacitor.isNativePlatform()
+  );
+}
+
+function getApiEndpoint() {
+  return isNativeCapacitor() ? `${CLOUD_API_ORIGIN}/api/data` : '/api/data';
+}
+
+function initNativeCapacitorBridge() {
+  if (!isNativeCapacitor()) return;
+  try {
+    const StatusBar = window.Capacitor?.Plugins?.StatusBar;
+    if (StatusBar) {
+      StatusBar.setStyle({ style: 'LIGHT' }).catch(() => {});
+    }
+  } catch (_) {}
+}
+
+function triggerHaptic(style = 'Light') {
+  try {
+    if (isNativeCapacitor() && window.Capacitor?.Plugins?.Haptics) {
+      window.Capacitor.Plugins.Haptics.impact({ style }).catch(() => {});
+      return;
+    }
+  } catch (_) {}
   if (navigator.vibrate) {
     navigator.vibrate(12);
   }
@@ -593,7 +624,7 @@ async function syncWithServer() {
   isSyncing = true;
 
   try {
-    const res = await fetch('/api/data', { cache: 'no-store' });
+    const res = await fetch(getApiEndpoint(), { cache: 'no-store' });
     if (res.ok) {
       const serverData = await res.json();
       const serverExpenses = Array.isArray(serverData.expenses) ? serverData.expenses : [];
@@ -677,7 +708,7 @@ async function pushDataToServer() {
       budgets: state.budgets,
       lastUpdated: new Date().toISOString()
     };
-    const res = await fetch('/api/data', {
+    const res = await fetch(getApiEndpoint(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -839,7 +870,7 @@ function saveData() {
 // MARK: - Backup Export & Import (Safety Net)
 function exportBackupJSON() {
   const backupPayload = {
-    app: 'SimpleNote',
+    app: 'Almi',
     version: '1.4.0',
     exportDate: new Date().toISOString(),
     totalExpenses: state.expenses.length,
@@ -851,13 +882,13 @@ function exportBackupJSON() {
 
   const jsonStr = JSON.stringify(backupPayload, null, 2);
   const blob = new Blob([jsonStr], { type: 'application/json' });
-  const filename = `simplenote_backup_${new Date().toISOString().slice(0, 10)}.json`;
+  const filename = `almi_backup_${new Date().toISOString().slice(0, 10)}.json`;
 
   if (navigator.canShare && navigator.canShare({ files: [new File([blob], filename, { type: 'application/json' })] })) {
     const file = new File([blob], filename, { type: 'application/json' });
     navigator.share({
-      title: 'Cadangan SimpleNote',
-      text: 'File cadangan pengeluaran SimpleNote',
+      title: 'Cadangan Almi',
+      text: 'File cadangan pengeluaran Almi',
       files: [file]
     }).catch(() => {
       downloadBlobFallback(blob, filename);
@@ -912,7 +943,7 @@ function importBackupJSON(file) {
         showToast({
           type: 'error',
           title: 'Format Tidak Valid',
-          message: 'File bukan cadangan SimpleNote'
+          message: 'File bukan cadangan Almi'
         });
       }
     } catch (err) {
@@ -1011,6 +1042,7 @@ function attachSheetSwipeToDismiss(modalBackdrop, sheetElement, onDismiss) {
 
 // MARK: - DOM Initialization
 document.addEventListener('DOMContentLoaded', async () => {
+  initNativeCapacitorBridge();
   await loadData();
   setupNavigation();
   setupTodayTab();
@@ -1079,9 +1111,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Periodic poll every 5s to keep Safari and Home Screen PWA synchronized
   setInterval(syncWithServer, 5000);
 
-  // Register service worker
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js?v=17').catch((err) => {
+  // Register service worker (skip inside Capacitor native wrapper)
+  if ('serviceWorker' in navigator && !isNativeCapacitor()) {
+    navigator.serviceWorker.register('sw.js?v=18').catch((err) => {
       console.log('SW registration note:', err);
     });
   }

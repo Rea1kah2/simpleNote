@@ -1,0 +1,20 @@
+{
+  "name": "almi-ios-capacitor",
+  "version": "1.4.0",
+  "private": true,
+  "description": "Almi — A gentle companion for everyday money (Capacitor 5 iOS Wrapper)",
+  "scripts": {
+    "sync:web": "node scripts/sync-web.js",
+    "build:sim": "/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project ios/App/App.xcodeproj -scheme Almi -configuration Debug -sdk iphonesimulator16.2 -derivedDataPath /tmp/almi-sim-derived CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY=\"\" CODE_SIGNING_REQUIRED=NO build",
+    "build:ipa": "bash scripts/build-ipa.sh"
+  },
+  "dependencies": {
+    "@capacitor/core": "^5.7.8",
+    "@capacitor/haptics": "^5.0.8",
+    "@capacitor/ios": "^5.7.8",
+    "@capacitor/status-bar": "^5.0.8"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^5.7.8"
+  }
+}
