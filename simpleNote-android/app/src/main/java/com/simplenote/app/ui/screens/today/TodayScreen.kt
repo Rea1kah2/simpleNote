@@ -33,15 +33,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.simplenote.app.data.model.BudgetConfig
 import com.simplenote.app.data.model.ExpenseEntity
 import com.simplenote.app.ui.components.AppIcon
+import com.simplenote.app.ui.components.formatCompactRupiah
 import com.simplenote.app.ui.components.formatRupiah
 import com.simplenote.app.ui.theme.BorderBeige
 import com.simplenote.app.ui.theme.CardSurface
 import com.simplenote.app.ui.theme.CharcoalInk
+import com.simplenote.app.ui.theme.DangerRed
 import com.simplenote.app.ui.theme.EmeraldDark
 import com.simplenote.app.ui.theme.EmeraldLight
 import com.simplenote.app.ui.theme.EmeraldPrimary
+import com.simplenote.app.ui.theme.InfoAmber
 import com.simplenote.app.ui.theme.PaperBackground
 import com.simplenote.app.ui.theme.StoneMuted
 import com.simplenote.app.ui.theme.TerracottaDark
@@ -55,6 +59,7 @@ import java.util.Locale
 @Composable
 fun TodayScreen(
     expenses: List<ExpenseEntity>,
+    budgetConfig: BudgetConfig = BudgetConfig(),
     onAddExpenseClick: () -> Unit,
     onExpenseClick: (ExpenseEntity) -> Unit
 ) {
@@ -67,6 +72,16 @@ fun TodayScreen(
                         c.get(Calendar.DAY_OF_YEAR) == todayCal.get(Calendar.DAY_OF_YEAR)
             } ?: false
         }
+    }
+
+    val monthExpenseTotal = remember(expenses) {
+        expenses.filter { exp ->
+            exp.type != "income" && exp.parsedDate()?.let { d ->
+                val c = Calendar.getInstance().apply { time = d }
+                c.get(Calendar.YEAR) == todayCal.get(Calendar.YEAR) &&
+                        c.get(Calendar.MONTH) == todayCal.get(Calendar.MONTH)
+            } ?: false
+        }.sumOf { it.amount }
     }
 
     val todayExpenseTotal = remember(todayExpenseList) {
@@ -164,6 +179,64 @@ fun TodayScreen(
                             .clip(RoundedCornerShape(2.dp))
                             .background(TerracottaPrimary)
                     )
+
+                    if (budgetConfig.monthlyTotalBudget > 0L) {
+                        val limit = budgetConfig.monthlyTotalBudget
+                        val ratio = monthExpenseTotal.toFloat() / limit.toFloat()
+                        val pctInt = (ratio * 100f).toInt()
+                        val remaining = limit - monthExpenseTotal
+                        val barColor = when {
+                            ratio >= 1f -> DangerRed
+                            ratio >= 0.8f -> InfoAmber
+                            else -> EmeraldPrimary
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(CardSurface)
+                                .border(1.dp, BorderBeige, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 9.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Anggaran Bulan Ini ($pctInt%)",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = StoneMuted
+                                )
+                                Text(
+                                    text = if (remaining >= 0L) "Sisa ${formatCompactRupiah(remaining)}" else "Over ${formatCompactRupiah(-remaining)}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = barColor
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(BorderBeige.copy(alpha = 0.6f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(ratio.coerceIn(0f, 1f))
+                                        .height(5.dp)
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(barColor)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(4.dp))

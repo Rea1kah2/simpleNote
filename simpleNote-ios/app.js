@@ -180,6 +180,14 @@ const DEFAULT_INCOME_CATEGORIES = [
   { id: 'inc_other', name: 'Lainnya', icon: 'sparkles', isDefault: true, type: 'income' }
 ];
 
+const DEFAULT_BOOKMARKS = [
+  { id: 'bm_coffee', title: 'Kopi Pagi', amount: 18000, categoryId: 'cat_coffee', categoryName: 'Kopi & Jajan', categoryIcon: 'coffee', note: 'Kopi Pagi', type: 'expense' },
+  { id: 'bm_parking', title: 'Parkir', amount: 3000, categoryId: 'cat_trans', categoryName: 'Transportasi', categoryIcon: 'car', note: 'Parkir', type: 'expense' },
+  { id: 'bm_lunch', title: 'Makan Siang', amount: 25000, categoryId: 'cat_food', categoryName: 'Makan & Minum', categoryIcon: 'utensils', note: 'Makan Siang', type: 'expense' },
+  { id: 'bm_salary', title: 'Gaji Bulanan', amount: 5000000, categoryId: 'inc_salary', categoryName: 'Gaji', categoryIcon: 'briefcase', note: 'Gaji Bulanan', type: 'income' },
+  { id: 'bm_bonus', title: 'Bonus / Proyek', amount: 500000, categoryId: 'inc_freelance', categoryName: 'Freelance', categoryIcon: 'zap', note: 'Bonus / Proyek', type: 'income' }
+];
+
 const WARM_PALETTE = [
   '#C1440E', // Terracotta primary
   '#D97706', // Amber gold
@@ -193,14 +201,19 @@ const WARM_PALETTE = [
   '#78716C'  // Warm stone
 ];
 
+const MATH_OPERATORS = new Set(['+', '-', '×', '÷', '*', '/']);
+
 // MARK: - State Management
 const state = {
+  appSection: 'expense', // 'expense' | 'income'
   currentTab: 'tab-today',
   todayMode: 'expense', // 'expense' | 'income'
   historyTypeFilter: 'expense', // 'expense' | 'income' | null
   statsMode: 'expense', // 'expense' | 'income'
   expenses: [],
   categories: [],
+  bookmarks: [],
+  budgets: { monthlyTotalBudget: 0, categoryBudgets: {} },
   
   // History Filter State
   historyMonth: new Date(),
@@ -244,6 +257,104 @@ function formatCompactRupiah(num) {
     return val + 'rb';
   }
   return formatRupiah(num);
+}
+
+function formatMiniCalendarAmount(num) {
+  if (num >= 1000000000) {
+    return (num / 1000000000).toFixed(1).replace('.0', '') + 'M';
+  }
+  if (num >= 1000000) {
+    return (num / 1000000).toFixed(1).replace('.0', '') + 'jt';
+  }
+  if (num >= 1000) {
+    return Math.floor(num / 1000) + 'rb';
+  }
+  return String(Math.round(num));
+}
+
+function hasMathOperator(expr) {
+  if (!expr) return false;
+  for (const ch of String(expr)) {
+    if (MATH_OPERATORS.has(ch)) return true;
+  }
+  return false;
+}
+
+function evaluateMathExpression(expr) {
+  let clean = String(expr || '').trim();
+  while (clean.length > 0 && MATH_OPERATORS.has(clean[clean.length - 1])) {
+    clean = clean.slice(0, -1);
+  }
+  if (!clean) return 0;
+
+  const numbers = [];
+  const ops = [];
+  let currentNum = '';
+
+  for (const ch of clean) {
+    if (ch >= '0' && ch <= '9') {
+      currentNum += ch;
+    } else if (MATH_OPERATORS.has(ch)) {
+      if (currentNum.length > 0) {
+        numbers.push(parseFloat(currentNum) || 0);
+        currentNum = '';
+        ops.push(ch);
+      }
+    }
+  }
+  if (currentNum.length > 0) {
+    numbers.push(parseFloat(currentNum) || 0);
+  }
+  if (numbers.length === 0) return 0;
+
+  // MDAS Pass 1: × and ÷
+  const reducedNums = [numbers[0]];
+  const reducedOps = [];
+  for (let i = 0; i < ops.length; i++) {
+    if (i + 1 >= numbers.length) break;
+    const op = ops[i];
+    const nextVal = numbers[i + 1];
+    if (op === '×' || op === '*' || op === '÷' || op === '/') {
+      const prev = reducedNums.pop();
+      const res = (op === '×' || op === '*') ? prev * nextVal : (nextVal === 0 ? 0 : prev / nextVal);
+      reducedNums.push(res);
+    } else {
+      reducedOps.push(op);
+      reducedNums.push(nextVal);
+    }
+  }
+
+  // MDAS Pass 2: + and -
+  let total = reducedNums[0];
+  for (let i = 0; i < reducedOps.length; i++) {
+    if (i + 1 >= reducedNums.length) break;
+    total = reducedOps[i] === '+' ? total + reducedNums[i + 1] : total - reducedNums[i + 1];
+  }
+
+  const rounded = Math.round(total);
+  return rounded < 0 ? 0 : rounded;
+}
+
+function formatMathExpression(expr) {
+  let out = '';
+  let numToken = '';
+  const flushNum = () => {
+    if (numToken.length > 0) {
+      const n = parseInt(numToken, 10);
+      out += isNaN(n) ? numToken : n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+      numToken = '';
+    }
+  };
+  for (const ch of String(expr || '')) {
+    if (ch >= '0' && ch <= '9') {
+      numToken += ch;
+    } else if (MATH_OPERATORS.has(ch)) {
+      flushNum();
+      out += ` ${ch} `;
+    }
+  }
+  flushNum();
+  return out.trim();
 }
 
 function formatTime(dateObj) {
@@ -489,10 +600,12 @@ async function syncWithServer() {
       const serverCategories = Array.isArray(serverData.categories) && serverData.categories.length > 0
         ? serverData.categories
         : [];
+      const serverBookmarks = Array.isArray(serverData.bookmarks) ? serverData.bookmarks : null;
+      const serverBudgets = (serverData.budgets && typeof serverData.budgets === 'object') ? serverData.budgets : null;
 
       // Fast signature check to avoid useless re-renders when data is unchanged
-      const serverSig = JSON.stringify(serverExpenses) + '|' + JSON.stringify(serverCategories);
-      const localSig = JSON.stringify(state.expenses) + '|' + JSON.stringify(state.categories);
+      const serverSig = JSON.stringify(serverExpenses) + '|' + JSON.stringify(serverCategories) + '|' + JSON.stringify(serverBookmarks) + '|' + JSON.stringify(serverBudgets);
+      const localSig = JSON.stringify(state.expenses) + '|' + JSON.stringify(state.categories) + '|' + JSON.stringify(state.bookmarks) + '|' + JSON.stringify(state.budgets);
 
       if (serverSig === localSig) {
         updateSyncIndicator(true);
@@ -502,16 +615,32 @@ async function syncWithServer() {
       // Reconcile: If server is empty but local has data, upload local data to server
       if (serverExpenses.length === 0 && state.expenses.length > 0) {
         await pushDataToServer();
-      } else if (serverExpenses.length > 0) {
+      } else if (serverExpenses.length > 0 || serverBookmarks || serverBudgets) {
         // Merge expenses: union by id, preserving server's authoritative version
-        const localMap = new Map(state.expenses.map(e => [e.id, e]));
-        serverExpenses.forEach(se => {
-          localMap.set(se.id, se);
-        });
-        state.expenses = Array.from(localMap.values()).sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+        if (serverExpenses.length > 0) {
+          const localMap = new Map(state.expenses.map(e => [e.id, e]));
+          serverExpenses.forEach(se => {
+            localMap.set(se.id, se);
+          });
+          state.expenses = Array.from(localMap.values()).sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+        }
 
         if (serverCategories.length > 0) {
           state.categories = serverCategories;
+        }
+
+        if (serverBookmarks && serverBookmarks.length > 0) {
+          const bmMap = new Map(state.bookmarks.map(b => [b.id, b]));
+          serverBookmarks.forEach(sb => bmMap.set(sb.id, sb));
+          state.bookmarks = Array.from(bmMap.values());
+        }
+
+        const localBudgetEmpty = (!state.budgets || (state.budgets.monthlyTotalBudget === 0 && Object.keys(state.budgets.categoryBudgets || {}).length === 0));
+        if (serverBudgets && localBudgetEmpty) {
+          state.budgets = {
+            monthlyTotalBudget: Number(serverBudgets.monthlyTotalBudget) || 0,
+            categoryBudgets: serverBudgets.categoryBudgets && typeof serverBudgets.categoryBudgets === 'object' ? serverBudgets.categoryBudgets : {}
+          };
         }
 
         sanitizeData();
@@ -522,6 +651,8 @@ async function syncWithServer() {
         try {
           localStorage.setItem('simplenote_categories', JSON.stringify(state.categories));
           localStorage.setItem('simplenote_expenses', JSON.stringify(state.expenses));
+          localStorage.setItem('simplenote_bookmarks', JSON.stringify(state.bookmarks));
+          localStorage.setItem('simplenote_budgets', JSON.stringify(state.budgets));
         } catch (e) {}
 
         renderAll();
@@ -542,6 +673,8 @@ async function pushDataToServer() {
     const payload = {
       expenses: state.expenses,
       categories: state.categories,
+      bookmarks: state.bookmarks,
+      budgets: state.budgets,
       lastUpdated: new Date().toISOString()
     };
     const res = await fetch('/api/data', {
@@ -602,6 +735,24 @@ function sanitizeData() {
       delete exp.emoji;
     });
   }
+
+  if (!Array.isArray(state.bookmarks)) {
+    state.bookmarks = [...DEFAULT_BOOKMARKS];
+  } else {
+    state.bookmarks.forEach((bm) => {
+      if (!bm.type) bm.type = 'expense';
+      if (typeof bm.note !== 'string') bm.note = '';
+    });
+  }
+
+  if (!state.budgets || typeof state.budgets !== 'object') {
+    state.budgets = { monthlyTotalBudget: 0, categoryBudgets: {} };
+  } else {
+    state.budgets.monthlyTotalBudget = Number(state.budgets.monthlyTotalBudget) || 0;
+    if (!state.budgets.categoryBudgets || typeof state.budgets.categoryBudgets !== 'object') {
+      state.budgets.categoryBudgets = {};
+    }
+  }
 }
 
 // MARK: - Persistence
@@ -640,12 +791,25 @@ async function loadData() {
     }
   }
 
+  // Load Bookmarks & Budgets from localStorage
+  try {
+    const rawBm = localStorage.getItem('simplenote_bookmarks');
+    state.bookmarks = rawBm !== null ? JSON.parse(rawBm) : [...DEFAULT_BOOKMARKS];
+    const rawBudgets = localStorage.getItem('simplenote_budgets');
+    state.budgets = rawBudgets ? JSON.parse(rawBudgets) : { monthlyTotalBudget: 0, categoryBudgets: {} };
+  } catch (e) {
+    state.bookmarks = [...DEFAULT_BOOKMARKS];
+    state.budgets = { monthlyTotalBudget: 0, categoryBudgets: {} };
+  }
+
   sanitizeData();
 
   // Dual redundancy: sync to localStorage
   try {
     localStorage.setItem('simplenote_categories', JSON.stringify(state.categories));
     localStorage.setItem('simplenote_expenses', JSON.stringify(state.expenses));
+    localStorage.setItem('simplenote_bookmarks', JSON.stringify(state.bookmarks));
+    localStorage.setItem('simplenote_budgets', JSON.stringify(state.budgets));
   } catch (e) {}
 
   renderAll();
@@ -662,6 +826,8 @@ function saveData() {
   try {
     localStorage.setItem('simplenote_categories', JSON.stringify(state.categories));
     localStorage.setItem('simplenote_expenses', JSON.stringify(state.expenses));
+    localStorage.setItem('simplenote_bookmarks', JSON.stringify(state.bookmarks));
+    localStorage.setItem('simplenote_budgets', JSON.stringify(state.budgets));
   } catch (e) {
     console.error('LocalStorage write error:', e);
   }
@@ -674,11 +840,13 @@ function saveData() {
 function exportBackupJSON() {
   const backupPayload = {
     app: 'SimpleNote',
-    version: '1.3.0',
+    version: '1.4.0',
     exportDate: new Date().toISOString(),
     totalExpenses: state.expenses.length,
     categories: state.categories,
-    expenses: state.expenses
+    expenses: state.expenses,
+    bookmarks: state.bookmarks,
+    budgets: state.budgets
   };
 
   const jsonStr = JSON.stringify(backupPayload, null, 2);
@@ -725,6 +893,12 @@ function importBackupJSON(file) {
         state.expenses = parsed.expenses;
         if (Array.isArray(parsed.categories) && parsed.categories.length > 0) {
           state.categories = parsed.categories;
+        }
+        if (Array.isArray(parsed.bookmarks)) {
+          state.bookmarks = parsed.bookmarks;
+        }
+        if (parsed.budgets && typeof parsed.budgets === 'object') {
+          state.budgets = parsed.budgets;
         }
         sanitizeData();
         saveData();
@@ -847,6 +1021,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   setupAddExpenseModal();
   setupEditExpenseModal();
   setupCategoryManagerModal();
+  setupBudgetManagerModal();
   setupConfirmModal();
   setupAuthModal();
 
@@ -855,7 +1030,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Instant server sync
   syncWithServer();
 
-  // Setup natural swipe-down to dismiss on all 3 sheets
+  // Setup natural swipe-down to dismiss on all sheets
   attachSheetSwipeToDismiss(
     document.getElementById('modal-add-expense'),
     document.querySelector('#modal-add-expense .modal-sheet'),
@@ -872,6 +1047,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('modal-cat-manager'),
     document.querySelector('#modal-cat-manager .modal-sheet'),
     () => { document.getElementById('modal-cat-manager').classList.remove('open'); }
+  );
+
+  attachSheetSwipeToDismiss(
+    document.getElementById('modal-budget-manager'),
+    document.querySelector('#modal-budget-manager .modal-sheet'),
+    () => { document.getElementById('modal-budget-manager').classList.remove('open'); }
   );
 
   attachSheetSwipeToDismiss(
@@ -900,7 +1081,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Register service worker
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js?v=16').catch((err) => {
+    navigator.serviceWorker.register('sw.js?v=17').catch((err) => {
       console.log('SW registration note:', err);
     });
   }
@@ -1047,6 +1228,42 @@ function renderTodayView() {
   const totalDisplay = document.getElementById('today-total-display');
   if (totalDisplay) {
     totalDisplay.textContent = formatRupiah(expenseSum);
+  }
+
+  // Monthly Budget Status Strip (Editorial Bar, shown when monthlyTotalBudget > 0)
+  const budgetStrip = document.getElementById('today-budget-strip');
+  if (budgetStrip) {
+    const monthlyBudget = Number(state.budgets && state.budgets.monthlyTotalBudget) || 0;
+    if (monthlyBudget > 0) {
+      const monthSum = state.expenses
+        .filter((exp) => {
+          if (exp.type === 'income') return false;
+          const d = new Date(exp.timestamp);
+          return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+        })
+        .reduce((acc, curr) => acc + curr.amount, 0);
+      const ratio = monthSum / monthlyBudget;
+      const pctInt = Math.round(ratio * 100);
+      const remaining = monthlyBudget - monthSum;
+      const level = ratio >= 1 ? 'danger' : (ratio >= 0.8 ? 'warning' : 'safe');
+      const valText = remaining >= 0
+        ? `Sisa ${formatCompactRupiah(remaining)}`
+        : `Over ${formatCompactRupiah(-remaining)}`;
+
+      budgetStrip.style.display = 'block';
+      budgetStrip.innerHTML = `
+        <div class="budget-strip-row">
+          <span class="budget-strip-label">Anggaran Bulan Ini (${pctInt}%)</span>
+          <span class="budget-strip-val ${level}">${valText}</span>
+        </div>
+        <div class="budget-progress-track mini" style="height: 5px;">
+          <div class="budget-progress-fill ${level}" style="width: ${Math.min(Math.max(ratio * 100, 0), 100)}%;"></div>
+        </div>
+      `;
+    } else {
+      budgetStrip.style.display = 'none';
+      budgetStrip.innerHTML = '';
+    }
   }
 
   const listContainer = document.getElementById('today-expenses-list');
@@ -1369,14 +1586,15 @@ function renderCalendarDaysGrid() {
 
   const isIncome = state.appSection === 'income';
 
-  // Find which days have transactions matching active section
-  const activeDays = new Set();
+  // Compute daily totals per date for active section
+  const dailyTotals = {};
   state.expenses.forEach((exp) => {
     const match = isIncome ? exp.type === 'income' : exp.type !== 'income';
     if (match) {
       const d = new Date(exp.timestamp);
       if (d.getFullYear() === y && d.getMonth() === m) {
-        activeDays.add(d.getDate());
+        const dayKey = d.getDate();
+        dailyTotals[dayKey] = (dailyTotals[dayKey] || 0) + exp.amount;
       }
     }
   });
@@ -1393,7 +1611,11 @@ function renderCalendarDaysGrid() {
   for (let day = 1; day <= totalDays; day++) {
     const cell = document.createElement('div');
     cell.className = 'day-cell';
-    cell.textContent = day;
+
+    const numSpan = document.createElement('span');
+    numSpan.className = 'day-num';
+    numSpan.textContent = day;
+    cell.appendChild(numSpan);
 
     const cellDate = new Date(y, m, day);
     const isFuture = cellDate.getTime() > todayEndOfDay.getTime();
@@ -1408,13 +1630,12 @@ function renderCalendarDaysGrid() {
       cell.classList.add('selected');
     }
 
-    if (activeDays.has(day)) {
-      const dot = document.createElement('span');
-      dot.className = 'day-dot';
-      if (isIncome) {
-        dot.style.backgroundColor = 'var(--sn-income)';
-      }
-      cell.appendChild(dot);
+    const dayTotal = dailyTotals[day] || 0;
+    if (dayTotal > 0) {
+      const miniAmt = document.createElement('span');
+      miniAmt.className = 'day-mini-amount';
+      miniAmt.textContent = formatMiniCalendarAmount(dayTotal);
+      cell.appendChild(miniAmt);
     }
 
     if (isFuture) {
@@ -1516,6 +1737,14 @@ function setupStatsTab() {
       renderStatsTrendChart();
     });
   }
+
+  const btnOpenBudget = document.getElementById('btn-open-budget-manager');
+  if (btnOpenBudget) {
+    btnOpenBudget.addEventListener('click', () => {
+      triggerHaptic();
+      openBudgetManager();
+    });
+  }
 }
 
 function renderStatsView() {
@@ -1543,6 +1772,43 @@ function renderStatsView() {
 
   const totalExpense = monthlyExpenses.reduce((acc, curr) => acc + curr.amount, 0);
 
+  // Target Anggaran Bulanan Card (Expense Space Only)
+  const budgetCard = document.getElementById('stats-budget-card');
+  const budgetBody = document.getElementById('stats-budget-body');
+  if (budgetCard && budgetBody) {
+    if (isIncome) {
+      budgetCard.style.display = 'none';
+    } else {
+      budgetCard.style.display = 'block';
+      const monthlyBudget = Number(state.budgets && state.budgets.monthlyTotalBudget) || 0;
+      if (monthlyBudget > 0) {
+        const ratio = totalExpense / monthlyBudget;
+        const pctInt = Math.round(ratio * 100);
+        const remaining = monthlyBudget - totalExpense;
+        const level = ratio >= 1 ? 'danger' : (ratio >= 0.8 ? 'warning' : 'safe');
+        const statusText = ratio >= 1 ? 'Overbudget' : (ratio >= 0.8 ? 'Hampir Penuh' : 'Aman');
+        const remText = remaining >= 0
+          ? `Sisa Anggaran: ${formatRupiah(remaining)}`
+          : `Melebihi batas sebesar ${formatRupiah(-remaining)}`;
+
+        budgetBody.innerHTML = `
+          <div class="budget-summary-top">
+            <span class="budget-summary-nums">${formatCompactRupiah(totalExpense)} / ${formatRupiah(monthlyBudget)}</span>
+            <span class="budget-status-badge ${level}">${statusText} (${pctInt}%)</span>
+          </div>
+          <div class="budget-progress-track">
+            <div class="budget-progress-fill ${level}" style="width: ${Math.min(Math.max(ratio * 100, 0), 100)}%;"></div>
+          </div>
+          <div class="budget-remaining-text ${remaining < 0 ? 'danger' : ''}">${remText}</div>
+        `;
+      } else {
+        budgetBody.innerHTML = `
+          <div class="empty-msg" style="font-size: 12px;">Belum ada target anggaran bulanan. Ketuk <strong>Atur Budget</strong> untuk membatasi pengeluaran.</div>
+        `;
+      }
+    }
+  }
+
   const modeLabel = document.getElementById('stats-active-mode-label');
   if (modeLabel) {
     modeLabel.textContent = isIncome ? 'TOTAL PEMASUKAN BULAN INI' : 'TOTAL PENGELUARAN BULAN INI';
@@ -1561,7 +1827,7 @@ function renderStatsView() {
   monthlyExpenses.forEach((exp) => {
     const name = exp.categoryName || 'Lainnya';
     const icon = exp.categoryIcon || exp.icon || (exp.categoryEmoji ? EMOJI_TO_ICON_MAP[exp.categoryEmoji] : 'sparkles');
-    if (!catMap[name]) catMap[name] = { amount: 0, icon, name };
+    if (!catMap[name]) catMap[name] = { amount: 0, icon, name, categoryId: exp.categoryId };
     catMap[name].amount += exp.amount;
   });
 
@@ -1570,7 +1836,7 @@ function renderStatsView() {
   // Render SVG Donut Chart
   renderDonutChart(catStats, totalExpense);
 
-  // Render Category Breakdown List
+  // Render Category Breakdown List (with optional per-category budget bar for expenses)
   const breakdownList = document.getElementById('stats-category-list');
   breakdownList.innerHTML = '';
 
@@ -1578,20 +1844,51 @@ function renderStatsView() {
     const emptyNotice = isIncome ? 'Belum ada pemasukan di bulan ini.' : 'Belum ada pengeluaran di bulan ini.';
     breakdownList.innerHTML = `<div class="empty-msg" style="text-align:center; padding: 20px 0;">${emptyNotice}</div>`;
   } else {
+    const catBudgets = (state.budgets && state.budgets.categoryBudgets) || {};
+    const expCats = state.categories.filter((c) => c.type !== 'income');
+
     catStats.forEach((cat, idx) => {
       const color = WARM_PALETTE[idx % WARM_PALETTE.length];
       const pct = totalExpense > 0 ? ((cat.amount / totalExpense) * 100).toFixed(1) : '0';
 
-      const row = document.createElement('div');
-      row.className = 'cat-breakdown-row';
-      row.innerHTML = `
-        <span class="cat-color-dot" style="background:${color}"></span>
-        <span class="chip-svg-icon" style="margin-right:6px; color:${color};">${getCategoryIcon(cat, 16)}</span>
-        <span class="cat-label">${escapeHtml(cat.name)}</span>
-        <span class="cat-percent">${pct}%</span>
-        <span class="cat-sum">${prefix}${formatRupiah(cat.amount)}</span>
+      const wrap = document.createElement('div');
+      wrap.className = 'cat-breakdown-wrap';
+
+      let budgetHtml = '';
+      if (!isIncome) {
+        const matchedCat = expCats.find((c) => c.name === cat.name);
+        const catLimit = Number(
+          (matchedCat && catBudgets[matchedCat.id]) ||
+          (cat.categoryId && catBudgets[cat.categoryId]) ||
+          catBudgets[cat.name] ||
+          0
+        );
+        if (catLimit > 0) {
+          const catRatio = cat.amount / catLimit;
+          const catPct = Math.round(catRatio * 100);
+          const catLevel = catRatio >= 1 ? 'danger' : (catRatio >= 0.8 ? 'warning' : 'safe');
+          budgetHtml = `
+            <div class="cat-budget-bar-wrap">
+              <div class="budget-progress-track mini">
+                <div class="budget-progress-fill ${catLevel}" style="width: ${Math.min(Math.max(catRatio * 100, 0), 100)}%;"></div>
+              </div>
+              <span class="cat-budget-meta ${catLevel}">${formatCompactRupiah(cat.amount)}/${formatCompactRupiah(catLimit)} (${catPct}%)</span>
+            </div>
+          `;
+        }
+      }
+
+      wrap.innerHTML = `
+        <div class="cat-breakdown-row">
+          <span class="cat-color-dot" style="background:${color}"></span>
+          <span class="chip-svg-icon" style="margin-right:6px; color:${color};">${getCategoryIcon(cat, 16)}</span>
+          <span class="cat-label">${escapeHtml(cat.name)}</span>
+          <span class="cat-percent">${pct}%</span>
+          <span class="cat-sum">${prefix}${formatRupiah(cat.amount)}</span>
+        </div>
+        ${budgetHtml}
       `;
-      breakdownList.appendChild(row);
+      breakdownList.appendChild(wrap);
     });
   }
 
@@ -2242,7 +2539,7 @@ function setupAddExpenseModal() {
     }
   });
 
-  // Numeric Keypad
+  // Numeric & Calculator Keypad
   modal.querySelectorAll('.keypad-grid .key-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       triggerHaptic();
@@ -2297,13 +2594,27 @@ function openAddModal(targetDate = null, mode = 'expense') {
   }
 
   updateAddAmountDisplay();
+  renderAddBookmarkChips();
   renderAddCategoryChips();
 
   document.getElementById('modal-add-expense').classList.add('open');
 }
 
+function getCurrentOperandSegment(expr) {
+  let lastOpIdx = -1;
+  for (let i = expr.length - 1; i >= 0; i--) {
+    if (MATH_OPERATORS.has(expr[i])) {
+      lastOpIdx = i;
+      break;
+    }
+  }
+  return lastOpIdx === -1 ? expr : expr.slice(lastOpIdx + 1);
+}
+
 function handleKeypadInput(mode, key) {
-  let str = mode === 'add' ? state.addAmountString : state.editAmountString;
+  let str = String(mode === 'add' ? state.addAmountString : state.editAmountString || '0');
+  const lastChar = str.length > 0 ? str[str.length - 1] : '';
+  const endsWithOp = MATH_OPERATORS.has(lastChar);
 
   if (key === 'backspace') {
     if (str.length > 1) {
@@ -2311,15 +2622,30 @@ function handleKeypadInput(mode, key) {
     } else {
       str = '0';
     }
+  } else if (key === '=') {
+    if (hasMathOperator(str)) {
+      str = String(evaluateMathExpression(str));
+    }
+  } else if (MATH_OPERATORS.has(key)) {
+    if (str !== '0') {
+      if (endsWithOp) {
+        str = str.slice(0, -1) + key;
+      } else if (str.length < 40) {
+        str += key;
+      }
+    }
   } else if (key === '000') {
-    if (str !== '0' && str.length <= 7) {
+    const seg = getCurrentOperandSegment(str);
+    if (seg.length > 0 && seg !== '0' && seg.length <= 9 && str.length < 40) {
       str += '000';
     }
   } else {
     // Digits 0-9
-    if (str === '0') {
-      str = key;
-    } else if (str.length < 10) {
+    const seg = getCurrentOperandSegment(str);
+    if (seg === '0') {
+      const prefix = str.length > 1 ? str.slice(0, -1) : '';
+      str = prefix + key;
+    } else if (seg.length < 11 && str.length < 42) {
       str += key;
     }
   }
@@ -2333,12 +2659,120 @@ function handleKeypadInput(mode, key) {
   }
 }
 
+function updateCalcPreviewEl(exprElId, exprString, evaluatedAmt, onApply) {
+  const exprEl = document.getElementById(exprElId);
+  if (!exprEl) return;
+  if (hasMathOperator(exprString)) {
+    exprEl.style.display = 'inline-flex';
+    exprEl.innerHTML = `
+      <span>${escapeHtml(formatMathExpression(exprString))}</span>
+      <button type="button" class="calc-eval-btn">= Terapkan</button>
+    `;
+    const btn = exprEl.querySelector('.calc-eval-btn');
+    if (btn) {
+      btn.addEventListener('click', () => {
+        triggerHaptic();
+        onApply(String(evaluatedAmt));
+      });
+    }
+  } else {
+    exprEl.style.display = 'none';
+    exprEl.innerHTML = '';
+  }
+}
+
 function updateAddAmountDisplay() {
-  const amt = parseFloat(state.addAmountString) || 0;
+  const amt = evaluateMathExpression(state.addAmountString);
   const isIncome = state.addMode === 'income';
   const prefix = isIncome && amt > 0 ? '+ ' : '';
   document.getElementById('add-amount-display').textContent = `${prefix}${formatRupiah(amt)}`;
   document.getElementById('btn-save-expense').disabled = amt <= 0;
+
+  updateCalcPreviewEl('add-calc-expr', state.addAmountString, amt, (collapsed) => {
+    state.addAmountString = collapsed;
+    updateAddAmountDisplay();
+  });
+
+  renderAddBookmarkChips();
+}
+
+function renderAddBookmarkChips() {
+  const section = document.getElementById('add-bookmarks-section');
+  const container = document.getElementById('add-bookmark-chips');
+  if (!container) return;
+
+  const isIncome = state.addMode === 'income';
+  const modeBookmarks = (state.bookmarks || []).filter((bm) => isIncome ? bm.type === 'income' : bm.type !== 'income');
+  const amt = evaluateMathExpression(state.addAmountString);
+
+  if (section) {
+    section.style.display = (modeBookmarks.length > 0 || amt > 0) ? 'block' : 'none';
+  }
+
+  container.innerHTML = '';
+
+  modeBookmarks.forEach((bm) => {
+    const chip = document.createElement('div');
+    chip.className = 'bookmark-chip';
+    chip.innerHTML = `
+      <span class="bookmark-star">★</span>
+      <span>${escapeHtml(bm.title)} • ${formatCompactRupiah(bm.amount)}</span>
+      <button type="button" class="bookmark-del-x" title="Hapus Favorit">✕</button>
+    `;
+
+    chip.addEventListener('click', () => {
+      triggerHaptic();
+      state.addAmountString = String(Math.round(bm.amount));
+      const matchedCat = state.categories.find((c) => c.id === bm.categoryId || c.name === bm.categoryName);
+      if (matchedCat) state.addCategory = matchedCat;
+      const noteInput = document.getElementById('add-note-input');
+      if (noteInput) noteInput.value = bm.note || '';
+      updateAddAmountDisplay();
+      renderAddCategoryChips();
+    });
+
+    const delBtn = chip.querySelector('.bookmark-del-x');
+    if (delBtn) {
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        triggerHaptic();
+        state.bookmarks = state.bookmarks.filter((b) => b.id !== bm.id);
+        saveData();
+        renderAddBookmarkChips();
+        showToast({ type: 'info', title: 'Favorit Dihapus', message: `"${bm.title}" dihapus dari preset` });
+      });
+    }
+
+    container.appendChild(chip);
+  });
+
+  if (amt > 0) {
+    const saveChip = document.createElement('button');
+    saveChip.type = 'button';
+    saveChip.className = 'bookmark-save-chip';
+    saveChip.innerHTML = `<span>+ Simpan Favorit</span>`;
+    saveChip.addEventListener('click', () => {
+      triggerHaptic();
+      const noteVal = (document.getElementById('add-note-input')?.value || '').trim();
+      const cat = state.addCategory || state.categories[0];
+      const title = noteVal || (cat ? cat.name : 'Favorit');
+      const newBm = {
+        id: 'bm_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
+        title: title,
+        amount: amt,
+        categoryId: cat ? cat.id : (isIncome ? 'inc_other' : 'cat_other'),
+        categoryName: cat ? cat.name : 'Lainnya',
+        categoryIcon: cat ? (cat.icon || 'sparkles') : 'sparkles',
+        note: noteVal,
+        type: state.addMode || 'expense'
+      };
+      state.bookmarks.unshift(newBm);
+      saveData();
+      renderAddBookmarkChips();
+      showToast({ type: 'success', title: 'Favorit Disimpan', message: `"${title}" siap dipakai 1 ketukan` });
+    });
+    container.appendChild(saveChip);
+  }
 }
 
 function renderAddCategoryChips() {
@@ -2363,7 +2797,7 @@ function renderAddCategoryChips() {
 }
 
 function saveNewExpense() {
-  const amt = parseFloat(state.addAmountString) || 0;
+  const amt = evaluateMathExpression(state.addAmountString);
   if (amt <= 0) return;
 
   const isIncome = state.addMode === 'income';
@@ -2594,12 +3028,17 @@ function openEditModal(exp) {
 }
 
 function updateEditAmountDisplay() {
-  const amt = parseFloat(state.editAmountString) || 0;
+  const amt = evaluateMathExpression(state.editAmountString);
   const exp = state.expenses.find((e) => e.id === state.editingExpenseId);
   const isIncome = exp && exp.type === 'income';
   const prefix = isIncome && amt > 0 ? '+ ' : '';
   document.getElementById('edit-amount-display').textContent = `${prefix}${formatRupiah(amt)}`;
   document.getElementById('btn-update-expense').disabled = amt <= 0;
+
+  updateCalcPreviewEl('edit-calc-expr', state.editAmountString, amt, (collapsed) => {
+    state.editAmountString = collapsed;
+    updateEditAmountDisplay();
+  });
 }
 
 function renderEditCategoryChips() {
@@ -2629,7 +3068,7 @@ function renderEditCategoryChips() {
 }
 
 function saveEditedExpense() {
-  const amt = parseFloat(state.editAmountString) || 0;
+  const amt = evaluateMathExpression(state.editAmountString);
   if (amt <= 0) return;
 
   const note = document.getElementById('edit-note-input').value.trim();
@@ -2842,5 +3281,143 @@ function renderCategoryManagerList() {
     }
 
     list.appendChild(row);
+  });
+}
+
+// ==========================================
+// 11. BUDGET MANAGER (EXPENSE SPACE ONLY)
+// ==========================================
+function updateMonthlyBudgetPreview() {
+  const input = document.getElementById('input-monthly-budget');
+  const preview = document.getElementById('monthly-budget-preview');
+  if (!input || !preview) return;
+  const val = Math.max(0, Math.round(Number(input.value) || 0));
+  preview.textContent = val > 0
+    ? `Target bulanan: ${formatRupiah(val)}`
+    : 'Kosongkan atau isi 0 untuk menonaktifkan target bulanan';
+}
+
+function setupBudgetManagerModal() {
+  const modal = document.getElementById('modal-budget-manager');
+  if (!modal) return;
+
+  const btnClose = document.getElementById('btn-close-budget-manager');
+  if (btnClose) {
+    btnClose.addEventListener('click', () => {
+      triggerHaptic();
+      modal.classList.remove('open');
+    });
+  }
+
+  const monthlyInput = document.getElementById('input-monthly-budget');
+  if (monthlyInput) {
+    monthlyInput.addEventListener('input', updateMonthlyBudgetPreview);
+  }
+
+  const btnReset = document.getElementById('btn-reset-budget-inputs');
+  if (btnReset) {
+    btnReset.addEventListener('click', () => {
+      triggerHaptic();
+      if (monthlyInput) monthlyInput.value = '';
+      updateMonthlyBudgetPreview();
+      modal.querySelectorAll('.budget-cat-input').forEach((inp) => {
+        inp.value = '';
+      });
+    });
+  }
+
+  const btnSave = document.getElementById('btn-save-budget');
+  if (btnSave) {
+    btnSave.addEventListener('click', () => {
+      triggerHaptic();
+      saveBudgetManager();
+    });
+  }
+
+  const todayStrip = document.getElementById('today-budget-strip');
+  if (todayStrip) {
+    todayStrip.addEventListener('click', () => {
+      if (state.appSection !== 'income') {
+        triggerHaptic();
+        openBudgetManager();
+      }
+    });
+  }
+}
+
+function openBudgetManager() {
+  const modal = document.getElementById('modal-budget-manager');
+  const monthlyInput = document.getElementById('input-monthly-budget');
+  const list = document.getElementById('budget-categories-list');
+  if (!modal || !monthlyInput || !list) return;
+
+  const budgets = (state.budgets && typeof state.budgets === 'object')
+    ? state.budgets
+    : { monthlyTotalBudget: 0, categoryBudgets: {} };
+  const monthlyVal = Number(budgets.monthlyTotalBudget) || 0;
+  const catBudgets = (budgets.categoryBudgets && typeof budgets.categoryBudgets === 'object')
+    ? budgets.categoryBudgets
+    : {};
+
+  monthlyInput.value = monthlyVal > 0 ? String(monthlyVal) : '';
+  updateMonthlyBudgetPreview();
+
+  list.innerHTML = '';
+  const expenseCategories = state.categories.filter((c) => c.type !== 'income');
+
+  expenseCategories.forEach((cat) => {
+    const existingLimit = Number(catBudgets[cat.id]) || 0;
+    const row = document.createElement('div');
+    row.className = 'budget-cat-row';
+    row.innerHTML = `
+      <span class="chip-svg-icon" style="width:22px; height:22px; color:var(--sn-accent, #C1440E);">${getCategoryIcon(cat, 18)}</span>
+      <span class="budget-cat-name">${escapeHtml(cat.name)}</span>
+      <input
+        type="number"
+        class="budget-cat-input"
+        data-cat-id="${escapeHtml(cat.id)}"
+        inputmode="numeric"
+        min="0"
+        placeholder="0"
+        value="${existingLimit > 0 ? existingLimit : ''}"
+      >
+    `;
+    list.appendChild(row);
+  });
+
+  modal.classList.add('open');
+}
+
+function saveBudgetManager() {
+  const modal = document.getElementById('modal-budget-manager');
+  const monthlyInput = document.getElementById('input-monthly-budget');
+  if (!modal || !monthlyInput) return;
+
+  const monthlyTotalBudget = Math.max(0, Math.round(Number(monthlyInput.value) || 0));
+  const categoryBudgets = {};
+
+  modal.querySelectorAll('.budget-cat-input').forEach((inp) => {
+    const catId = inp.dataset.catId;
+    const val = Math.max(0, Math.round(Number(inp.value) || 0));
+    if (catId && val > 0) {
+      categoryBudgets[catId] = val;
+    }
+  });
+
+  state.budgets = {
+    monthlyTotalBudget,
+    categoryBudgets
+  };
+
+  saveData();
+  modal.classList.remove('open');
+  renderAll();
+
+  showToast({
+    type: 'success',
+    title: 'Target Anggaran Disimpan',
+    message: monthlyTotalBudget > 0
+      ? `Batas bulanan: ${formatRupiah(monthlyTotalBudget)}`
+      : 'Pengaturan anggaran per kategori diperbarui'
   });
 }

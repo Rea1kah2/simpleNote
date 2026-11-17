@@ -15,7 +15,7 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png">
   <link rel="icon" type="image/svg+xml" href="icon.svg">
   
-  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="style.css?v=17">
 </head>
 <body>
   <!-- Top Floating Toast Notification Container (Dynamic Island style) -->
@@ -52,6 +52,9 @@
           
           <!-- Signature Accent Bar -->
           <div id="today-signature-bar" class="hero-signature-bar"></div>
+
+          <!-- Editorial Monthly Budget Status Strip (Shown when monthly budget > 0) -->
+          <div id="today-budget-strip" class="today-budget-strip" style="display: none;"></div>
         </div>
 
         <!-- Activity Section -->
@@ -184,6 +187,15 @@
           <button id="btn-stats-prev" class="nav-arrow-btn">‹</button>
           <span id="stats-month-label" class="calendar-month-text">November 2026</span>
           <button id="btn-stats-next" class="nav-arrow-btn">›</button>
+        </div>
+
+        <!-- Monthly & Per-Category Budget Target Card (Expense Space Only) -->
+        <div id="stats-budget-card" class="chart-card" style="display: none;">
+          <div class="chart-header chart-header-split" style="margin-bottom: 10px;">
+            <span class="section-title">Anggaran Bulanan</span>
+            <button id="btn-open-budget-manager" class="budget-edit-pill-btn" type="button">Atur Budget</button>
+          </div>
+          <div id="stats-budget-body"></div>
         </div>
 
         <!-- Monthly Summary Card -->
@@ -449,6 +461,7 @@
 
         <!-- Big Amount Display -->
         <div class="sheet-amount-container">
+          <div id="add-calc-expr" class="calc-expr-pill" style="display: none;"></div>
           <div id="add-amount-display" class="sheet-hero-amount">Rp 0</div>
           
           <button id="btn-toggle-date" class="date-badge-btn" type="button" aria-label="Ubah Tanggal Transaksi">
@@ -464,6 +477,14 @@
             </svg>
           </button>
           <input type="datetime-local" id="add-date-input" class="hidden-date-picker">
+        </div>
+
+        <!-- Favorit Cepat (1-Tap Bookmark Presets) -->
+        <div id="add-bookmarks-section" class="sheet-bookmarks-section">
+          <div class="sheet-micro-label">FAVORIT CEPAT</div>
+          <div class="sheet-category-scroll" style="margin-bottom: 8px;">
+            <div id="add-bookmark-chips" class="chips-row"></div>
+          </div>
         </div>
 
         <!-- Category Horizontal Scroll -->
@@ -482,20 +503,24 @@
           <input type="text" id="add-note-input" placeholder="Catatan opsional (misal: Makan geprek)" autocomplete="off">
         </div>
 
-        <!-- Fast Numeric Keypad -->
-        <div class="keypad-grid">
+        <!-- Fast 4-Column Calculator Keypad -->
+        <div class="keypad-grid" id="add-keypad">
           <button class="key-btn" data-key="1">1</button>
           <button class="key-btn" data-key="2">2</button>
           <button class="key-btn" data-key="3">3</button>
+          <button class="key-btn op-key" data-key="÷">÷</button>
           <button class="key-btn" data-key="4">4</button>
           <button class="key-btn" data-key="5">5</button>
           <button class="key-btn" data-key="6">6</button>
+          <button class="key-btn op-key" data-key="×">×</button>
           <button class="key-btn" data-key="7">7</button>
           <button class="key-btn" data-key="8">8</button>
           <button class="key-btn" data-key="9">9</button>
-          <button class="key-btn accent-key" data-key="000">000</button>
-          <button class="key-btn" data-key="0">0</button>
+          <button class="key-btn op-key" data-key="-">-</button>
           <button class="key-btn action-key" data-key="backspace">⌫</button>
+          <button class="key-btn" data-key="0">0</button>
+          <button class="key-btn accent-key" data-key="000">000</button>
+          <button class="key-btn op-key" data-key="+">+</button>
         </div>
 
         <!-- Submit Button -->
@@ -517,6 +542,7 @@
 
         <!-- Big Amount Display -->
         <div class="sheet-amount-container">
+          <div id="edit-calc-expr" class="calc-expr-pill" style="display: none;"></div>
           <div id="edit-amount-display" class="sheet-hero-amount">Rp 0</div>
           <button id="btn-edit-toggle-date" class="date-badge-btn">
             <span id="edit-date-label">Waktu</span>
@@ -555,20 +581,24 @@
           <input type="text" id="edit-note-input" placeholder="Catatan opsional" autocomplete="off">
         </div>
 
-        <!-- Keypad for Editing -->
+        <!-- 4-Column Calculator Keypad for Editing -->
         <div class="keypad-grid" id="edit-keypad">
           <button class="key-btn" data-key="1">1</button>
           <button class="key-btn" data-key="2">2</button>
           <button class="key-btn" data-key="3">3</button>
+          <button class="key-btn op-key" data-key="÷">÷</button>
           <button class="key-btn" data-key="4">4</button>
           <button class="key-btn" data-key="5">5</button>
           <button class="key-btn" data-key="6">6</button>
+          <button class="key-btn op-key" data-key="×">×</button>
           <button class="key-btn" data-key="7">7</button>
           <button class="key-btn" data-key="8">8</button>
           <button class="key-btn" data-key="9">9</button>
-          <button class="key-btn accent-key" data-key="000">000</button>
-          <button class="key-btn" data-key="0">0</button>
+          <button class="key-btn op-key" data-key="-">-</button>
           <button class="key-btn action-key" data-key="backspace">⌫</button>
+          <button class="key-btn" data-key="0">0</button>
+          <button class="key-btn accent-key" data-key="000">000</button>
+          <button class="key-btn op-key" data-key="+">+</button>
         </div>
 
         <!-- Save Changes Button -->
@@ -662,8 +692,35 @@
       </div>
     </div>
 
+    <!-- MODAL: BUDGET MANAGER (Monthly & Per Category) -->
+    <div id="modal-budget-manager" class="modal-backdrop">
+      <div class="modal-sheet">
+        <div class="sheet-grabber"></div>
+        <div class="sheet-header">
+          <button id="btn-close-budget-manager" class="sheet-header-btn">Batal</button>
+          <span class="sheet-title">Atur Target Anggaran</span>
+          <button id="btn-reset-budget-inputs" class="sheet-header-btn" style="color: #DC2626; font-weight: 600;">Reset</button>
+        </div>
+
+        <div class="budget-modal-body">
+          <div class="budget-field-card">
+            <label class="auth-label" for="input-monthly-budget">ANGGARAN BULANAN TOTAL (RP)</label>
+            <input type="number" id="input-monthly-budget" class="auth-input" placeholder="Contoh: 3000000 (0 = nonaktif)" inputmode="numeric">
+            <div id="monthly-budget-preview" class="budget-input-preview"></div>
+          </div>
+
+          <div class="sheet-micro-label" style="margin: 10px 0 6px 2px;">BATAS PER KATEGORI (OPSIONAL)</div>
+          <div id="budget-categories-list" class="budget-categories-list"></div>
+
+          <button id="btn-save-budget" class="sheet-save-btn" style="margin-top: 12px;">
+            <span>Simpan Anggaran</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
   </div>
 
-  <script src="app.js?v=16"></script>
+  <script src="app.js?v=17"></script>
 </body>
 </html>

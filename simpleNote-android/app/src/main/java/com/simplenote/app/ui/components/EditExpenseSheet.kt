@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -103,7 +105,8 @@ fun EditExpenseSheet(
         }
     }
 
-    val amountLong = amountString.toLongOrNull() ?: 0L
+    val hasOperator = hasMathOperator(amountString)
+    val amountLong = evaluateMathExpression(amountString)
     val isFormValid = amountLong > 0
 
     ModalBottomSheet(
@@ -124,6 +127,7 @@ fun EditExpenseSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(bottom = 24.dp)
         ) {
             // Header
@@ -173,17 +177,45 @@ fun EditExpenseSheet(
                     .clip(RoundedCornerShape(16.dp))
                     .background(CardSurface)
                     .border(1.dp, BorderBeige, RoundedCornerShape(16.dp))
-                    .padding(vertical = 16.dp),
+                    .padding(vertical = 14.dp, horizontal = 12.dp),
                 contentAlignment = Alignment.Center
             ) {
-                val amountPrefix = if (isIncome && amountLong > 0) "+ " else ""
-                Text(
-                    text = "$amountPrefix${formatRupiah(amountLong)}",
-                    fontSize = 32.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (amountLong > 0) primaryColor else StoneMuted,
-                    textAlign = TextAlign.Center
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (hasOperator) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(bottom = 2.dp)
+                        ) {
+                            Text(
+                                text = formatMathExpression(amountString),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = StoneMuted
+                            )
+                            Text(
+                                text = "= Terapkan",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = primaryColor,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(primaryColor.copy(alpha = 0.12f))
+                                    .clickable { amountString = amountLong.toString() }
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    val amountPrefix = if (isIncome && amountLong > 0) "+ " else ""
+                    Text(
+                        text = "$amountPrefix${formatRupiah(amountLong)}",
+                        fontSize = 32.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (amountLong > 0) primaryColor else StoneMuted,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
 
             // Category Chips
@@ -257,7 +289,8 @@ fun EditExpenseSheet(
             // Custom Keypad
             CustomNumericKeypad(
                 currentAmountString = amountString,
-                onAmountStringChange = { amountString = it }
+                onAmountStringChange = { amountString = it },
+                accentColor = primaryColor
             )
 
             // Buttons: Simpan & Hapus

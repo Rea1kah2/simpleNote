@@ -6,6 +6,8 @@ import com.google.gson.JsonObject
 import com.simplenote.app.data.local.CategoryDao
 import com.simplenote.app.data.local.CloudPreferences
 import com.simplenote.app.data.local.ExpenseDao
+import com.simplenote.app.data.model.BookmarkPreset
+import com.simplenote.app.data.model.BudgetConfig
 import com.simplenote.app.data.model.CategoryEntity
 import com.simplenote.app.data.model.ExpenseEntity
 import kotlinx.coroutines.Dispatchers
@@ -84,6 +86,8 @@ class ExpenseRepository(
         val payload = mapOf(
             "expenses" to expensesList,
             "categories" to categoriesList,
+            "bookmarks" to cloudPreferences.getBookmarks(),
+            "budgets" to cloudPreferences.getBudgetConfig(),
             "lastUpdated" to nowIso
         )
         gson.toJson(payload)
@@ -102,9 +106,34 @@ class ExpenseRepository(
                 importedCategories = gson.fromJson(jsonObject.get("categories"), categoriesType)
                 if (!importedCategories.isNullOrEmpty()) {
                     val sanitizedCats = importedCategories.map { cat ->
-                        if (cat.type.isNullOrBlank()) cat.copy(type = "expense") else cat
+                        val safeType: String? = cat.type
+                        if (safeType.isNullOrBlank()) cat.copy(type = "expense") else cat
                     }
                     categoryDao.insertAll(sanitizedCats)
+                }
+            }
+
+            if (jsonObject.has("bookmarks") && !jsonObject.get("bookmarks").isJsonNull) {
+                val bmType = object : com.google.gson.reflect.TypeToken<List<BookmarkPreset>>() {}.type
+                val importedBookmarks: List<BookmarkPreset>? = gson.fromJson(jsonObject.get("bookmarks"), bmType)
+                if (importedBookmarks != null) {
+                    val sanitizedBm = importedBookmarks.map { bm ->
+                        val safeType: String? = bm.type
+                        val safeNote: String? = bm.note
+                        bm.copy(
+                            type = if (safeType.isNullOrBlank()) "expense" else safeType,
+                            note = safeNote ?: ""
+                        )
+                    }
+                    cloudPreferences.saveBookmarks(sanitizedBm)
+                }
+            }
+
+            if (jsonObject.has("budgets") && !jsonObject.get("budgets").isJsonNull) {
+                val importedBudget: BudgetConfig? = gson.fromJson(jsonObject.get("budgets"), BudgetConfig::class.java)
+                if (importedBudget != null) {
+                    val safeMap: Map<String, Long>? = importedBudget.categoryBudgets
+                    cloudPreferences.saveBudgetConfig(importedBudget.copy(categoryBudgets = safeMap ?: emptyMap()))
                 }
             }
 
@@ -113,7 +142,8 @@ class ExpenseRepository(
             }
 
             val sanitizedExpenses = importedExpenses.map { exp ->
-                if (exp.type.isNullOrBlank()) exp.copy(type = "expense") else exp
+                val safeType: String? = exp.type
+                if (safeType.isNullOrBlank()) exp.copy(type = "expense") else exp
             }
 
             expenseDao.insertAll(sanitizedExpenses)
@@ -203,15 +233,52 @@ class ExpenseRepository(
                         val serverCats: List<CategoryEntity>? = gson.fromJson(jsonObject.get("categories"), categoriesType)
                         if (!serverCats.isNullOrEmpty()) {
                             val sanitizedCats = serverCats.map { cat ->
-                                if (cat.type.isNullOrBlank()) cat.copy(type = "expense") else cat
+                                val safeType: String? = cat.type
+                                if (safeType.isNullOrBlank()) cat.copy(type = "expense") else cat
                             }
                             categoryDao.insertAll(sanitizedCats)
                         }
                     }
 
+                    // Merge optional bookmarks from server
+                    var localExtrasNeedPush = false
+                    if (jsonObject.has("bookmarks") && !jsonObject.get("bookmarks").isJsonNull) {
+                        val bmType = object : com.google.gson.reflect.TypeToken<List<BookmarkPreset>>() {}.type
+                        val serverBookmarks: List<BookmarkPreset>? = gson.fromJson(jsonObject.get("bookmarks"), bmType)
+                        if (!serverBookmarks.isNullOrEmpty()) {
+                            val localBookmarks = cloudPreferences.getBookmarks()
+                            val mergedMap = linkedMapOf<String, BookmarkPreset>()
+                            localBookmarks.forEach { mergedMap[it.id] = it }
+                            serverBookmarks.forEach { rawBm ->
+                                val safeType: String? = rawBm.type
+                                val safeNote: String? = rawBm.note
+                                mergedMap[rawBm.id] = rawBm.copy(
+                                    type = if (safeType.isNullOrBlank()) "expense" else safeType,
+                                    note = safeNote ?: ""
+                                )
+                            }
+                            val mergedList = mergedMap.values.toList()
+                            cloudPreferences.saveBookmarks(mergedList)
+                            if (mergedList.size > serverBookmarks.size) localExtrasNeedPush = true
+                        }
+                    }
+
+                    // Sync optional budget config from server if local is not yet configured
+                    if (jsonObject.has("budgets") && !jsonObject.get("budgets").isJsonNull) {
+                        val serverBudget: BudgetConfig? = gson.fromJson(jsonObject.get("budgets"), BudgetConfig::class.java)
+                        val localBudget = cloudPreferences.getBudgetConfig()
+                        val isLocalEmpty = localBudget.monthlyTotalBudget == 0L && localBudget.categoryBudgets.isEmpty()
+                        if (serverBudget != null && isLocalEmpty) {
+                            val safeMap: Map<String, Long>? = serverBudget.categoryBudgets
+                            cloudPreferences.saveBudgetConfig(serverBudget.copy(categoryBudgets = safeMap ?: emptyMap()))
+                        } else if (!isLocalEmpty && serverBudget == null) {
+                            localExtrasNeedPush = true
+                        }
+                    }
+
                     // If local had items not yet on server, push merged union to server
                     val mergedExpenses = allExpenses.first()
-                    if (mergedExpenses.size > serverExpenses.size) {
+                    if (mergedExpenses.size > serverExpenses.size || localExtrasNeedPush) {
                         pushDataToServer(endpoint, mergedExpenses, allCategories.first())
                     }
 
@@ -222,6 +289,17 @@ class ExpenseRepository(
             } else {
                 Result.failure(Exception("HTTP error: ${conn.responseCode}"))
             }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun pushCurrentStateToServer(serverIpPort: String): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val endpoint = sanitizeEndpoint(serverIpPort)
+            if (endpoint.isEmpty()) return@withContext Result.failure(Exception("URL kosong"))
+            pushDataToServer(endpoint, allExpenses.first(), allCategories.first())
+            Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -243,6 +321,8 @@ class ExpenseRepository(
         val payload = mapOf(
             "expenses" to expenses,
             "categories" to categories,
+            "bookmarks" to cloudPreferences.getBookmarks(),
+            "budgets" to cloudPreferences.getBudgetConfig(),
             "lastUpdated" to nowIso
         )
         val writer = OutputStreamWriter(conn.outputStream)

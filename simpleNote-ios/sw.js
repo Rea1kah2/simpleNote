@@ -1,4 +1,4 @@
-const CACHE_NAME = 'simplenote-v16';
+const CACHE_NAME = 'simplenote-v17';
 const ASSETS = [
   '/',
   '/index.html',

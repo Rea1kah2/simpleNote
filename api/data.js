@@ -232,9 +232,16 @@ module.exports = async function handler(req, res) {
         return res.status(400).json({ error: "Invalid payload: 'expenses' array required" });
       }
 
+      const needsExistingLookup = body.bookmarks === undefined || body.budgets === undefined;
+      const existingData = needsExistingLookup ? ((await getFromKv()) || memoryStore) : memoryStore;
+
       const updatedPayload = {
         expenses: body.expenses,
-        categories: Array.isArray(body.categories) ? body.categories : (memoryStore.categories || SEED_DATA.categories),
+        categories: Array.isArray(body.categories) ? body.categories : (existingData.categories || SEED_DATA.categories),
+        bookmarks: Array.isArray(body.bookmarks) ? body.bookmarks : (Array.isArray(existingData.bookmarks) ? existingData.bookmarks : []),
+        budgets: (body.budgets && typeof body.budgets === "object")
+          ? body.budgets
+          : (existingData.budgets || { monthlyTotalBudget: 0, categoryBudgets: {} }),
         lastUpdated: new Date().toISOString()
       };
 

@@ -3,6 +3,8 @@ package com.simplenote.app.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.simplenote.app.data.model.BookmarkPreset
+import com.simplenote.app.data.model.BudgetConfig
 import com.simplenote.app.data.model.CategoryEntity
 import com.simplenote.app.data.model.ExpenseEntity
 import com.simplenote.app.data.repository.ExpenseRepository
@@ -61,6 +63,12 @@ class MainViewModel(
         targetAddDate.value = null
         isAddSheetOpen.value = false
     }
+
+    private val _bookmarks = MutableStateFlow(repository.cloudPreferences.getBookmarks())
+    val bookmarks: StateFlow<List<BookmarkPreset>> = _bookmarks.asStateFlow()
+
+    private val _budgetConfig = MutableStateFlow(repository.cloudPreferences.getBudgetConfig())
+    val budgetConfig: StateFlow<BudgetConfig> = _budgetConfig.asStateFlow()
 
     // Cloud & Sync state
     val cloudUrl = MutableStateFlow(repository.cloudPreferences.cloudUrl)
@@ -170,6 +178,57 @@ class MainViewModel(
         }
     }
 
+    fun addBookmark(title: String, amount: Long, category: CategoryEntity, note: String, type: String) {
+        viewModelScope.launch {
+            val newBm = BookmarkPreset(
+                id = "bm_" + System.currentTimeMillis() + "_" + (100..999).random(),
+                title = title.ifBlank { category.name },
+                amount = amount,
+                categoryId = category.id,
+                categoryName = category.name,
+                categoryIcon = category.icon,
+                note = note,
+                type = type
+            )
+            val updated = listOf(newBm) + _bookmarks.value
+            _bookmarks.value = updated
+            repository.cloudPreferences.saveBookmarks(updated)
+            showToast(ToastType.SUCCESS, "Favorit Disimpan", "\"${newBm.title}\" siap digunakan 1 ketuk")
+            triggerBackgroundPush()
+        }
+    }
+
+    fun deleteBookmark(bookmarkId: String) {
+        viewModelScope.launch {
+            val target = _bookmarks.value.find { it.id == bookmarkId }
+            val updated = _bookmarks.value.filterNot { it.id == bookmarkId }
+            _bookmarks.value = updated
+            repository.cloudPreferences.saveBookmarks(updated)
+            if (target != null) {
+                showToast(ToastType.INFO, "Favorit Dihapus", "\"${target.title}\" dihapus dari preset")
+            }
+            triggerBackgroundPush()
+        }
+    }
+
+    fun saveBudgetConfig(config: BudgetConfig) {
+        viewModelScope.launch {
+            _budgetConfig.value = config
+            repository.cloudPreferences.saveBudgetConfig(config)
+            showToast(ToastType.SUCCESS, "Anggaran Disimpan", "Target anggaran bulanan telah diperbarui")
+            triggerBackgroundPush()
+        }
+    }
+
+    private fun triggerBackgroundPush() {
+        val targetUrl = cloudUrl.value
+        if (isAutoSyncEnabled.value && targetUrl.isNotBlank()) {
+            viewModelScope.launch {
+                repository.pushCurrentStateToServer(targetUrl)
+            }
+        }
+    }
+
     suspend fun getExportJson(): String {
         return repository.exportBackupJson()
     }
@@ -178,10 +237,12 @@ class MainViewModel(
         viewModelScope.launch {
             val result = repository.importBackupJson(jsonString)
             if (result.isSuccess) {
+                _bookmarks.value = repository.cloudPreferences.getBookmarks()
+                _budgetConfig.value = repository.cloudPreferences.getBudgetConfig()
                 val count = result.getOrNull() ?: 0
                 showToast(ToastType.SUCCESS, "Cadangan Dipulihkan", "$count transaksi berhasil dimuat")
                 if (isAutoSyncEnabled.value && cloudUrl.value.isNotBlank()) {
-                    triggerBackgroundAutoSync()
+                    triggerBackgroundPush()
                 }
             } else {
                 showToast(ToastType.DANGER, "Gagal Memulihkan", result.exceptionOrNull()?.message ?: "Format file salah")
@@ -216,6 +277,8 @@ class MainViewModel(
             isSyncing.value = false
 
             if (result.isSuccess) {
+                _bookmarks.value = repository.cloudPreferences.getBookmarks()
+                _budgetConfig.value = repository.cloudPreferences.getBudgetConfig()
                 val msg = result.getOrNull() ?: "Tersinkron"
                 lastSyncStatus.value = repository.cloudPreferences.lastSyncStatus
                 if (!isSilent) {

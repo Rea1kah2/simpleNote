@@ -466,15 +466,50 @@ input {
 }
 
 .day-cell {
-  height: 36px;
+  height: 44px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  border-radius: var(--sn-radius-sm);
-  font-size: 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
   position: relative;
+  padding: 2px 1px;
+}
+
+.day-num {
+  line-height: 1.15;
+}
+
+.day-mini-amount {
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--sn-accent);
+  margin-top: 2px;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.day-cell.selected .day-mini-amount {
+  color: #FFFFFF;
+}
+
+.app-section-income .day-mini-amount {
+  color: var(--sn-income);
+}
+
+.app-section-income .day-cell.selected {
+  background: var(--sn-income);
+}
+
+.app-section-income .day-cell.today:not(.selected) {
+  background: var(--sn-income-light);
+  color: var(--sn-income);
 }
 
 .day-cell.today {
@@ -1407,16 +1442,16 @@ input {
   color: var(--sn-ink);
 }
 
-/* Keypad */
+/* Keypad (4-Column Calculator Layout) */
 .keypad-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
   margin-bottom: 14px;
 }
 
 .key-btn {
-  height: 48px;
+  height: 46px;
   background: var(--sn-surface);
   border: 0.8px solid var(--sn-border);
   border-radius: var(--sn-radius-md);
@@ -1438,8 +1473,27 @@ input {
   font-size: 16px;
 }
 
+.key-btn.op-key {
+  background: rgba(193, 68, 14, 0.08);
+  border-color: rgba(193, 68, 14, 0.22);
+  color: var(--sn-accent);
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.modal-sheet.income-mode .key-btn.op-key {
+  background: rgba(5, 150, 105, 0.08);
+  border-color: rgba(5, 150, 105, 0.25);
+  color: var(--sn-income);
+}
+
+.modal-sheet.income-mode .key-btn.accent-key {
+  color: var(--sn-income);
+}
+
 .key-btn.action-key {
-  color: var(--sn-ink-sec);
+  color: #DC2626;
+  font-weight: 600;
 }
 
 .sheet-save-btn {
@@ -2095,4 +2149,297 @@ input {
 .app-section-income .stats-big-number {
   color: var(--sn-income);
 }
+
+/* ==========================================================================
+   MONEY MANAGER ADOPTION: CALCULATOR PREVIEW, BOOKMARKS & BUDGET TRACKING
+   ========================================================================== */
+
+/* Inline Calculator Expression Preview Pill */
+.calc-expr-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sn-ink-sec);
+}
+
+.calc-eval-btn {
+  background: var(--sn-accent-soft);
+  color: var(--sn-accent);
+  padding: 2px 8px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.modal-sheet.income-mode .calc-eval-btn {
+  background: var(--sn-income-light);
+  color: var(--sn-income);
+}
+
+/* 1-Tap Favorit / Bookmark Presets */
+.sheet-micro-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  color: var(--sn-ink-sec);
+  margin-bottom: 5px;
+}
+
+.bookmark-chip {
+  padding: 5px 8px 5px 10px;
+  border-radius: 16px;
+  background: rgba(193, 68, 14, 0.08);
+  border: 0.8px solid rgba(193, 68, 14, 0.25);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sn-ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.modal-sheet.income-mode .bookmark-chip {
+  background: var(--sn-income-light);
+  border-color: rgba(5, 150, 105, 0.28);
+}
+
+.bookmark-star {
+  color: var(--sn-accent);
+  font-size: 11px;
+}
+
+.modal-sheet.income-mode .bookmark-star {
+  color: var(--sn-income);
+}
+
+.bookmark-del-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  font-size: 11px;
+  color: var(--sn-ink-sec);
+  margin-left: 2px;
+  cursor: pointer;
+}
+
+.bookmark-del-x:active {
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.bookmark-save-chip {
+  padding: 5px 11px;
+  border-radius: 16px;
+  background: var(--sn-surface);
+  border: 1px dashed var(--sn-accent);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--sn-accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.modal-sheet.income-mode .bookmark-save-chip {
+  border-color: var(--sn-income);
+  color: var(--sn-income);
+}
+
+/* Today Budget Strip */
+.today-budget-strip {
+  margin-top: 12px;
+  background: var(--sn-surface);
+  border: 0.8px solid var(--sn-border);
+  border-radius: 12px;
+  padding: 9px 12px;
+}
+
+.budget-strip-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  margin-bottom: 6px;
+}
+
+.budget-strip-label {
+  color: var(--sn-ink-sec);
+  font-weight: 600;
+}
+
+.budget-strip-val {
+  font-weight: 700;
+}
+
+.budget-strip-val.safe { color: #059669; }
+.budget-strip-val.warning { color: #D97706; }
+.budget-strip-val.danger { color: #DC2626; }
+
+/* Stats Budget Card */
+.budget-edit-pill-btn {
+  padding: 5px 11px;
+  border-radius: 12px;
+  background: var(--sn-accent-soft);
+  color: var(--sn-accent);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.budget-progress-track {
+  width: 100%;
+  height: 7px;
+  background: rgba(232, 224, 216, 0.7);
+  border-radius: 999px;
+  overflow: hidden;
+  margin: 7px 0;
+}
+
+.budget-progress-track.mini {
+  height: 4px;
+  margin: 0;
+  flex: 1;
+}
+
+.budget-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.budget-progress-fill.safe { background: #059669; }
+.budget-progress-fill.warning { background: #F59E0B; }
+.budget-progress-fill.danger { background: #EF4444; }
+
+.budget-summary-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.budget-summary-nums {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--sn-ink);
+}
+
+.budget-status-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 8px;
+}
+
+.budget-status-badge.safe { background: rgba(5, 150, 105, 0.12); color: #059669; }
+.budget-status-badge.warning { background: rgba(245, 158, 11, 0.14); color: #D97706; }
+.budget-status-badge.danger { background: rgba(239, 68, 68, 0.14); color: #DC2626; }
+
+.budget-remaining-text {
+  font-size: 12px;
+  color: var(--sn-ink-sec);
+  font-weight: 500;
+}
+
+.budget-remaining-text.danger {
+  color: #DC2626;
+  font-weight: 600;
+}
+
+.cat-breakdown-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cat-budget-bar-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 16px;
+}
+
+.cat-budget-meta {
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cat-budget-meta.safe { color: #059669; }
+.cat-budget-meta.warning { color: #D97706; }
+.cat-budget-meta.danger { color: #DC2626; }
+
+/* Budget Manager Modal */
+.budget-modal-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.budget-field-card {
+  background: var(--sn-surface);
+  border: 0.8px solid var(--sn-border);
+  border-radius: var(--sn-radius-md);
+  padding: 12px;
+}
+
+.budget-input-preview {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--sn-accent);
+  margin-top: 5px;
+}
+
+.budget-categories-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 36vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.budget-cat-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--sn-surface);
+  border: 0.8px solid var(--sn-border);
+  border-radius: 12px;
+  padding: 8px 10px;
+}
+
+.budget-cat-name {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sn-ink);
+}
+
+.budget-cat-input {
+  width: 115px;
+  height: 36px;
+  background: var(--sn-canvas);
+  border: 0.8px solid var(--sn-border);
+  border-radius: 8px;
+  padding: 0 10px;
+  font-size: 13px;
+  color: var(--sn-ink);
+  text-align: right;
+}
+
+.budget-cat-input:focus {
+  border-color: var(--sn-accent);
+}
+
 

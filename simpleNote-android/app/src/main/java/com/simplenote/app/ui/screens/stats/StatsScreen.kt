@@ -2,6 +2,7 @@ package com.simplenote.app.ui.screens.stats
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -37,8 +39,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.simplenote.app.AppSection
+import com.simplenote.app.data.model.BudgetConfig
+import com.simplenote.app.data.model.CategoryEntity
 import com.simplenote.app.data.model.ExpenseEntity
 import com.simplenote.app.ui.components.AppIcon
+import com.simplenote.app.ui.components.BudgetManagerDialog
 import com.simplenote.app.ui.components.CategoryStat
 import com.simplenote.app.ui.components.DonutChart
 import com.simplenote.app.ui.components.InteractiveTrendChart
@@ -48,9 +53,13 @@ import com.simplenote.app.ui.screens.today.ExpenseRowCard
 import com.simplenote.app.ui.theme.BorderBeige
 import com.simplenote.app.ui.theme.CardSurface
 import com.simplenote.app.ui.theme.CharcoalInk
+import com.simplenote.app.ui.theme.DangerRed
+import com.simplenote.app.ui.theme.EmeraldLight
 import com.simplenote.app.ui.theme.EmeraldPrimary
+import com.simplenote.app.ui.theme.InfoAmber
 import com.simplenote.app.ui.theme.PaperBackground
 import com.simplenote.app.ui.theme.StoneMuted
+import com.simplenote.app.ui.theme.TerracottaLight
 import com.simplenote.app.ui.theme.TerracottaPrimary
 import com.simplenote.app.ui.theme.WarmChartPalette
 import java.text.SimpleDateFormat
@@ -61,13 +70,19 @@ import java.util.Locale
 @Composable
 fun StatsScreen(
     expenses: List<ExpenseEntity>,
+    categories: List<CategoryEntity> = emptyList(),
+    budgetConfig: BudgetConfig = BudgetConfig(),
     onExpenseClick: (ExpenseEntity) -> Unit,
+    onSaveBudgetConfig: (BudgetConfig) -> Unit = {},
     activeSection: AppSection = AppSection.EXPENSE
 ) {
     var statsMonth by remember { mutableStateOf(Date()) }
+    var showBudgetDialog by remember { mutableStateOf(false) }
 
     val isIncome = activeSection == AppSection.INCOME
     val activeAccent = if (isIncome) EmeraldPrimary else TerracottaPrimary
+
+    val expenseCategories = remember(categories) { categories.filter { it.type != "income" } }
 
     val cal = Calendar.getInstance().apply { time = statsMonth }
     val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
@@ -161,6 +176,132 @@ fun StatsScreen(
             }
         }
 
+        // Target Anggaran Bulanan Card (Hanya tampil di Ruang Pengeluaran)
+        if (!isIncome) {
+            item {
+                val monthlyLimit = budgetConfig.monthlyTotalBudget
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = CardSurface),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderBeige),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "TARGET ANGGARAN BULANAN",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = StoneMuted,
+                                letterSpacing = 0.5.sp
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(TerracottaLight)
+                                    .clickable { showBudgetDialog = true }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Tune,
+                                    contentDescription = "Atur Budget",
+                                    tint = TerracottaPrimary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Atur Budget",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TerracottaPrimary
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        if (monthlyLimit > 0L) {
+                            val ratio = totalExpense.toFloat() / monthlyLimit.toFloat()
+                            val pctInt = (ratio * 100f).toInt()
+                            val remaining = monthlyLimit - totalExpense
+                            val statusColor = when {
+                                ratio >= 1f -> DangerRed
+                                ratio >= 0.8f -> InfoAmber
+                                else -> EmeraldPrimary
+                            }
+                            val statusLabel = when {
+                                ratio >= 1f -> "Overbudget"
+                                ratio >= 0.8f -> "Hampir Penuh"
+                                else -> "Aman"
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${formatCompactRupiah(totalExpense)} / ${formatRupiah(monthlyLimit)}",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CharcoalInk
+                                )
+                                Text(
+                                    text = "$statusLabel ($pctInt%)",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = statusColor,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(statusColor.copy(alpha = 0.12f))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(BorderBeige.copy(alpha = 0.6f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(ratio.coerceIn(0f, 1f))
+                                        .height(7.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(statusColor)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            Text(
+                                text = if (remaining >= 0L) "Sisa Anggaran: ${formatRupiah(remaining)}"
+                                else "Melebihi batas sebesar ${formatRupiah(-remaining)}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (remaining >= 0L) StoneMuted else DangerRed
+                            )
+                        } else {
+                            Text(
+                                text = "Belum ada target anggaran bulan ini. Ketuk 'Atur Budget' untuk memantau batas pengeluaran.",
+                                fontSize = 12.sp,
+                                color = StoneMuted
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Summary Detail Card with Donut Chart
         item {
             Card(
@@ -200,7 +341,7 @@ fun StatsScreen(
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    // Category Breakdown Rows
+                    // Category Breakdown Rows (with optional per-category budget bar)
                     if (categoryStats.isEmpty()) {
                         Text(
                             text = if (isIncome) "Belum ada pemasukan di bulan ini." else "Belum ada pengeluaran di bulan ini.",
@@ -209,41 +350,90 @@ fun StatsScreen(
                             modifier = Modifier.padding(vertical = 8.dp)
                         )
                     } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             categoryStats.forEach { cat ->
                                 val pct = if (totalExpense > 0) String.format(Locale.US, "%.1f", (cat.amount.toDouble() / totalExpense) * 100) else "0"
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(cat.color)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    AppIcon(name = cat.icon, tint = cat.color, modifier = Modifier.size(15.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = cat.name,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = CharcoalInk,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        text = "$pct%",
-                                        fontSize = 12.sp,
-                                        color = StoneMuted,
-                                        modifier = Modifier.padding(end = 10.dp)
-                                    )
-                                    Text(
-                                        text = formatRupiah(cat.amount),
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = CharcoalInk
-                                    )
+                                val matchingCat = expenseCategories.find { it.name == cat.name }
+                                val catLimit = if (!isIncome) {
+                                    (matchingCat?.let { budgetConfig.categoryBudgets[it.id] }
+                                        ?: budgetConfig.categoryBudgets[cat.name]
+                                        ?: 0L)
+                                } else 0L
+
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(cat.color)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        AppIcon(name = cat.icon, tint = cat.color, modifier = Modifier.size(15.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = cat.name,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = CharcoalInk,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = "$pct%",
+                                            fontSize = 12.sp,
+                                            color = StoneMuted,
+                                            modifier = Modifier.padding(end = 10.dp)
+                                        )
+                                        Text(
+                                            text = formatRupiah(cat.amount),
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = CharcoalInk
+                                        )
+                                    }
+
+                                    if (catLimit > 0L) {
+                                        val catRatio = cat.amount.toFloat() / catLimit.toFloat()
+                                        val catPctUsed = (catRatio * 100f).toInt()
+                                        val catBarColor = when {
+                                            catRatio >= 1f -> DangerRed
+                                            catRatio >= 0.8f -> InfoAmber
+                                            else -> EmeraldPrimary
+                                        }
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 16.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(4.dp)
+                                                    .clip(RoundedCornerShape(2.dp))
+                                                    .background(BorderBeige.copy(alpha = 0.6f))
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth(catRatio.coerceIn(0f, 1f))
+                                                        .height(4.dp)
+                                                        .clip(RoundedCornerShape(2.dp))
+                                                        .background(catBarColor)
+                                                )
+                                            }
+                                            Text(
+                                                text = "${formatCompactRupiah(cat.amount)}/${formatCompactRupiah(catLimit)} ($catPctUsed%)",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = catBarColor
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -327,5 +517,16 @@ fun StatsScreen(
         }
 
         item { Spacer(modifier = Modifier.height(30.dp)) }
+    }
+
+    if (showBudgetDialog) {
+        BudgetManagerDialog(
+            currentConfig = budgetConfig,
+            expenseCategories = expenseCategories,
+            onDismiss = { showBudgetDialog = false },
+            onSave = { updatedConfig ->
+                onSaveBudgetConfig(updatedConfig)
+            }
+        )
     }
 }

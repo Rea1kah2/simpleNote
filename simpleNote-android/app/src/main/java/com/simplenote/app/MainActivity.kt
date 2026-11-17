@@ -103,6 +103,8 @@ fun SimpleNoteApp(viewModel: MainViewModel) {
 
     val expenses by viewModel.expenses.collectAsState()
     val categories by viewModel.categories.collectAsState()
+    val bookmarks by viewModel.bookmarks.collectAsState()
+    val budgetConfig by viewModel.budgetConfig.collectAsState()
     val toastMessage by viewModel.toast.collectAsState()
     val isAddSheetOpen by viewModel.isAddSheetOpen.collectAsState()
     val editingExpense by viewModel.editingExpense.collectAsState()
@@ -244,6 +246,7 @@ fun SimpleNoteApp(viewModel: MainViewModel) {
                     } else {
                         TodayScreen(
                             expenses = expenses,
+                            budgetConfig = budgetConfig,
                             onAddExpenseClick = { viewModel.openAddExpense() },
                             onExpenseClick = { viewModel.editingExpense.value = it }
                         )
@@ -266,8 +269,13 @@ fun SimpleNoteApp(viewModel: MainViewModel) {
                 AppTab.STATS -> {
                     StatsScreen(
                         expenses = expenses,
+                        categories = categories,
+                        budgetConfig = budgetConfig,
                         activeSection = currentSection,
-                        onExpenseClick = { viewModel.editingExpense.value = it }
+                        onExpenseClick = { viewModel.editingExpense.value = it },
+                        onSaveBudgetConfig = { updatedConfig ->
+                            viewModel.saveBudgetConfig(updatedConfig)
+                        }
                     )
                 }
                 AppTab.SETTINGS -> {
@@ -314,9 +322,16 @@ fun SimpleNoteApp(viewModel: MainViewModel) {
                 categories = activeCategories,
                 mode = addMode,
                 initialDate = targetAddDate,
+                bookmarks = bookmarks,
                 onDismiss = { viewModel.closeAddExpense() },
                 onSaveExpense = { amount, category, note, timestamp, type ->
                     viewModel.addExpense(amount, category, note, timestamp, type)
+                },
+                onSaveBookmark = { title, amount, category, note, type ->
+                    viewModel.addBookmark(title, amount, category, note, type)
+                },
+                onDeleteBookmark = { bmId ->
+                    viewModel.deleteBookmark(bmId)
                 }
             )
         }

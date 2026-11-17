@@ -15,10 +15,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -48,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.simplenote.app.data.model.BookmarkPreset
 import com.simplenote.app.data.model.CategoryEntity
 import com.simplenote.app.ui.theme.BorderBeige
 import com.simplenote.app.ui.theme.CardSurface
@@ -68,8 +74,11 @@ fun AddExpenseSheet(
     categories: List<CategoryEntity>,
     mode: String = "expense",
     initialDate: Date? = null,
+    bookmarks: List<BookmarkPreset> = emptyList(),
     onDismiss: () -> Unit,
-    onSaveExpense: (amount: Long, category: CategoryEntity, note: String, timestamp: String, type: String) -> Unit
+    onSaveExpense: (amount: Long, category: CategoryEntity, note: String, timestamp: String, type: String) -> Unit,
+    onSaveBookmark: (title: String, amount: Long, category: CategoryEntity, note: String, type: String) -> Unit = { _, _, _, _, _ -> },
+    onDeleteBookmark: (bookmarkId: String) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -92,8 +101,13 @@ fun AddExpenseSheet(
     var showDatePicker by remember { mutableStateOf(false) }
     var showConfirmAddDialog by remember { mutableStateOf(false) }
 
-    val amountLong = amountString.toLongOrNull() ?: 0L
+    val hasOperator = hasMathOperator(amountString)
+    val amountLong = evaluateMathExpression(amountString)
     val isFormValid = amountLong > 0
+
+    val modeBookmarks = remember(bookmarks, mode) {
+        bookmarks.filter { it.type == mode }
+    }
 
     val dateLabel = remember(selectedDate) {
         val nowCal = Calendar.getInstance()
@@ -130,6 +144,7 @@ fun AddExpenseSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(bottom = 24.dp)
         ) {
             // Header
@@ -154,22 +169,48 @@ fun AddExpenseSheet(
                 )
             }
 
-            // Big Amount Display (Hero Input with mode identity)
+            // Big Amount Display (Hero Input with calculator preview)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(CardSurface)
                     .border(1.dp, BorderBeige, RoundedCornerShape(16.dp))
-                    .padding(vertical = 12.dp),
+                    .padding(vertical = 10.dp, horizontal = 12.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (hasOperator) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(bottom = 2.dp)
+                        ) {
+                            Text(
+                                text = formatMathExpression(amountString),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = StoneMuted
+                            )
+                            Text(
+                                text = "= Terapkan",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = accentColor,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(accentColor.copy(alpha = 0.12f))
+                                    .clickable { amountString = amountLong.toString() }
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
                     val amountPrefix = if (isIncome && amountLong > 0) "+ " else ""
                     Text(
                         text = "$amountPrefix${formatRupiah(amountLong)}",
-                        fontSize = 32.sp,
+                        fontSize = 30.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (amountLong > 0) accentColor else StoneMuted,
                         textAlign = TextAlign.Center
@@ -205,6 +246,102 @@ fun AddExpenseSheet(
                             modifier = Modifier.size(14.dp)
                         )
                     }
+                }
+            }
+
+            // Favorit Cepat (1-Tap Bookmark Presets)
+            if (modeBookmarks.isNotEmpty() || isFormValid) {
+                Text(
+                    text = "FAVORIT CEPAT",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = StoneMuted,
+                    letterSpacing = 0.5.sp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
+                )
+
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item { Spacer(modifier = Modifier.width(12.dp)) }
+
+                    items(modeBookmarks, key = { it.id }) { bm ->
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(accentColor.copy(alpha = 0.08f))
+                                .border(1.dp, accentColor.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
+                                .clickable {
+                                    amountString = bm.amount.toString()
+                                    val foundCat = categories.find { it.id == bm.categoryId || it.name == bm.categoryName }
+                                    if (foundCat != null) {
+                                        selectedCategory = foundCat
+                                    }
+                                    note = bm.note
+                                }
+                                .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "${bm.title} • ${formatCompactRupiah(bm.amount)}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CharcoalInk
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Hapus Favorit",
+                                tint = StoneMuted,
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clickable { onDeleteBookmark(bm.id) }
+                            )
+                        }
+                    }
+
+                    if (isFormValid) {
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(CardSurface)
+                                    .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        val bmTitle = note.trim().ifBlank { selectedCategory.name }
+                                        onSaveBookmark(bmTitle, amountLong, selectedCategory, note.trim(), mode)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = null,
+                                    tint = accentColor,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = "Simpan Favorit",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accentColor
+                                )
+                            }
+                        }
+                    }
+
+                    item { Spacer(modifier = Modifier.width(12.dp)) }
                 }
             }
 
@@ -280,10 +417,11 @@ fun AddExpenseSheet(
                     .padding(horizontal = 20.dp, vertical = 6.dp)
             )
 
-            // Custom Keypad built in
+            // Custom 4-Col Calculator Keypad built in
             CustomNumericKeypad(
                 currentAmountString = amountString,
-                onAmountStringChange = { amountString = it }
+                onAmountStringChange = { amountString = it },
+                accentColor = accentColor
             )
 
             // Save Action Button

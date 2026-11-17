@@ -51,6 +51,7 @@ import com.simplenote.app.AppSection
 import com.simplenote.app.data.model.CategoryEntity
 import com.simplenote.app.data.model.ExpenseEntity
 import com.simplenote.app.ui.components.AppIcon
+import com.simplenote.app.ui.components.formatMiniCalendarAmount
 import com.simplenote.app.ui.components.formatRupiah
 import com.simplenote.app.ui.screens.today.ExpenseRowCard
 import com.simplenote.app.ui.theme.BorderBeige
@@ -108,10 +109,10 @@ fun HistoryScreen(
         c.getActualMaximum(Calendar.DAY_OF_MONTH)
     }
 
-    val activeDays = remember(expenses, historyMonth, activeSection) {
+    val dailyTotals = remember(expenses, historyMonth, activeSection) {
         val targetYear = cal.get(Calendar.YEAR)
         val targetMonth = cal.get(Calendar.MONTH)
-        val set = mutableSetOf<Int>()
+        val map = mutableMapOf<Int, Long>()
         expenses.forEach { exp ->
             val matchesType = if (isIncome) exp.type == "income" else exp.type != "income"
             if (matchesType) {
@@ -119,12 +120,13 @@ fun HistoryScreen(
                 if (d != null) {
                     val c = Calendar.getInstance().apply { time = d }
                     if (c.get(Calendar.YEAR) == targetYear && c.get(Calendar.MONTH) == targetMonth) {
-                        set.add(c.get(Calendar.DAY_OF_MONTH))
+                        val day = c.get(Calendar.DAY_OF_MONTH)
+                        map[day] = (map[day] ?: 0L) + exp.amount
                     }
                 }
             }
         }
-        set
+        map
     }
 
     val filteredExpenses = remember(expenses, historyMonth, searchQuery, selectedCategoryFilter, selectedDay, activeSection) {
@@ -248,23 +250,25 @@ fun HistoryScreen(
                                 val isSelected = selectedDay == dayNumber
                                 val isToday = isCurrentMonth && dayNumber == currentDay
                                 val isFutureDay = isFutureMonth || (isCurrentMonth && dayNumber > currentDay)
-                                val hasExpense = activeDays.contains(dayNumber)
+                                val dayTotal = dailyTotals[dayNumber] ?: 0L
 
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(34.dp)
-                                        .clip(CircleShape)
+                                        .height(44.dp)
+                                        .padding(horizontal = 1.dp)
+                                        .clip(RoundedCornerShape(10.dp))
                                         .background(
                                             when {
                                                 isSelected -> activeAccent
+                                                isToday -> activeAccent.copy(alpha = 0.08f)
                                                 else -> Color.Transparent
                                             }
                                         )
                                         .border(
                                             width = if (isToday && !isSelected) 1.dp else 0.dp,
                                             color = if (isToday && !isSelected) activeAccent else Color.Transparent,
-                                            shape = CircleShape
+                                            shape = RoundedCornerShape(10.dp)
                                         )
                                         .clickable(enabled = !isFutureDay) {
                                             selectedDay = if (isSelected) null else dayNumber
@@ -278,7 +282,8 @@ fun HistoryScreen(
                                         Text(
                                             text = dayNumber.toString(),
                                             fontSize = 12.sp,
-                                            fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Normal,
+                                            fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Medium,
+                                            lineHeight = 14.sp,
                                             color = when {
                                                 isFutureDay -> StoneMuted.copy(alpha = 0.35f)
                                                 isSelected -> Color.White
@@ -286,15 +291,18 @@ fun HistoryScreen(
                                                 else -> CharcoalInk
                                             }
                                         )
-                                        if (hasExpense) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(3.dp)
-                                                    .clip(CircleShape)
-                                                    .background(if (isSelected) Color.White else activeAccent)
+                                        if (dayTotal > 0L) {
+                                            Text(
+                                                text = formatMiniCalendarAmount(dayTotal),
+                                                fontSize = 8.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                lineHeight = 10.sp,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                color = if (isSelected) Color.White.copy(alpha = 0.95f) else activeAccent
                                             )
                                         } else {
-                                            Spacer(modifier = Modifier.size(3.dp))
+                                            Spacer(modifier = Modifier.height(10.dp))
                                         }
                                     }
                                 }
