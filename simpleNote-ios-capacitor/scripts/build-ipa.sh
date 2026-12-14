@@ -16,7 +16,7 @@ mkdir -p "$STAGE_DIR/simpleNote-ios-capacitor/www" "$ICON_OUT" /tmp/swift-modcac
   "$REPO_ROOT/simpleNote-ios-capacitor/scripts/render-icons.swift" "$ICON_OUT"
 
 # 2. Stage runtime web files + freshly rendered Almi PNG icons into www/
-for f in index.html app.js style.css manifest.json sw.js icon.svg; do
+for f in index.html supabase-config.js supabase-client.js app.js style.css privacy.html terms.html manifest.json sw.js icon.svg; do
   cp "$REPO_ROOT/simpleNote-ios/$f" "$STAGE_DIR/simpleNote-ios-capacitor/www/$f"
 done
 cp "$ICON_OUT/icon-512.png" "$STAGE_DIR/simpleNote-ios-capacitor/www/icon-512.png"
@@ -27,12 +27,13 @@ cp "$ICON_OUT/apple-touch-icon-precomposed.png" "$STAGE_DIR/simpleNote-ios-capac
 # 3. Stage Capacitor iOS Xcode project
 cp -R "$REPO_ROOT/simpleNote-ios-capacitor/ios" "$STAGE_DIR/simpleNote-ios-capacitor/ios"
 
-inject_app_icons() {
+inject_ios_bundle_metadata() {
   local APP_BUNDLE="$1"
   cp "$ICON_OUT/AppIcon60x60@2x.png" "$APP_BUNDLE/AppIcon60x60@2x.png"
   cp "$ICON_OUT/AppIcon60x60@3x.png" "$APP_BUNDLE/AppIcon60x60@3x.png"
   cp "$ICON_OUT/AppIcon76x76@2x~ipad.png" "$APP_BUNDLE/AppIcon76x76@2x~ipad.png"
   cp "$ICON_OUT/AppIcon.png" "$APP_BUNDLE/AppIcon.png"
+
   "$PLIST_BUDDY" -c "Delete :CFBundleIcons" "$APP_BUNDLE/Info.plist" 2>/dev/null || true
   "$PLIST_BUDDY" -c "Add :CFBundleIcons dict" "$APP_BUNDLE/Info.plist"
   "$PLIST_BUDDY" -c "Add :CFBundleIcons:CFBundlePrimaryIcon dict" "$APP_BUNDLE/Info.plist"
@@ -40,6 +41,18 @@ inject_app_icons() {
   "$PLIST_BUDDY" -c "Add :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconFiles:0 string AppIcon60x60" "$APP_BUNDLE/Info.plist"
   "$PLIST_BUDDY" -c "Add :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconFiles:1 string AppIcon" "$APP_BUNDLE/Info.plist"
   "$PLIST_BUDDY" -c "Add :CFBundleIcons:CFBundlePrimaryIcon:UIPrerenderedIcon bool true" "$APP_BUNDLE/Info.plist"
+
+  # Face ID usage description for optional App Lock
+  "$PLIST_BUDDY" -c "Delete :NSFaceIDUsageDescription" "$APP_BUNDLE/Info.plist" 2>/dev/null || true
+  "$PLIST_BUDDY" -c "Add :NSFaceIDUsageDescription string Gunakan Face ID untuk membuka kunci jurnal keuangan Almi." "$APP_BUNDLE/Info.plist"
+
+  # Custom URL scheme almi:// for OAuth PKCE & Password Recovery deep links
+  "$PLIST_BUDDY" -c "Delete :CFBundleURLTypes" "$APP_BUNDLE/Info.plist" 2>/dev/null || true
+  "$PLIST_BUDDY" -c "Add :CFBundleURLTypes array" "$APP_BUNDLE/Info.plist"
+  "$PLIST_BUDDY" -c "Add :CFBundleURLTypes:0 dict" "$APP_BUNDLE/Info.plist"
+  "$PLIST_BUDDY" -c "Add :CFBundleURLTypes:0:CFBundleURLName string com.almi.simplenote" "$APP_BUNDLE/Info.plist"
+  "$PLIST_BUDDY" -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" "$APP_BUNDLE/Info.plist"
+  "$PLIST_BUDDY" -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string almi" "$APP_BUNDLE/Info.plist"
 }
 
 # 4. Build Debug iOS Simulator App (iphonesimulator16.2)
@@ -53,7 +66,7 @@ inject_app_icons() {
   CODE_SIGN_IDENTITY="" \
   CODE_SIGNING_REQUIRED=NO \
   build
-inject_app_icons "/tmp/almi-sim-derived/Build/Products/Debug-iphonesimulator/Almi.app"
+inject_ios_bundle_metadata "/tmp/almi-sim-derived/Build/Products/Debug-iphonesimulator/Almi.app"
 
 # 5. Build Release iOS Device App (iphoneos16.2) & package Almi-iOS.ipa
 "$XCODEBUILD_BIN" \
@@ -67,7 +80,7 @@ inject_app_icons "/tmp/almi-sim-derived/Build/Products/Debug-iphonesimulator/Alm
   CODE_SIGNING_REQUIRED=NO \
   AD_HOC_CODE_SIGNING_ALLOWED=YES \
   build
-inject_app_icons "/tmp/almi-ipa-derived/Build/Products/Release-iphoneos/Almi.app"
+inject_ios_bundle_metadata "/tmp/almi-ipa-derived/Build/Products/Release-iphoneos/Almi.app"
 
 mkdir -p /tmp/almi-payload/Payload
 cp -R /tmp/almi-ipa-derived/Build/Products/Release-iphoneos/Almi.app /tmp/almi-payload/Payload/Almi.app

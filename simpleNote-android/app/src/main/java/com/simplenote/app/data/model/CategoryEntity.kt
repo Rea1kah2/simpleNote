@@ -12,5 +12,9 @@ data class CategoryEntity(
     val icon: String = "sparkles",
     val isDefault: Boolean = false,
     @ColumnInfo(defaultValue = "expense")
-    val type: String = "expense"
+    val type: String = "expense",
+    val updatedAt: String? = null,
+    val deletedAt: String? = null,
+    @ColumnInfo(defaultValue = "0")
+    val isDirty: Boolean = false
 )

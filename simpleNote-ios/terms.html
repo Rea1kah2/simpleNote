@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Syarat Layanan — Almi</title>
+  <link rel="icon" type="image/svg+xml" href="icon.svg?v=20">
+  <style>
+    :root {
+      --bg: #F8F5F0;
+      --surface: #FFFFFF;
+      --ink: #1C1917;
+      --muted: #655F5B;
+      --border: #E6DFD5;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #121110;
+        --surface: #1C1A18;
+        --ink: #F5F2EC;
+        --muted: #B5AFA8;
+        --border: #2C2825;
+      }
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.65;
+      padding: 32px 20px 64px;
+    }
+    .wrap { max-width: 680px; margin: 0 auto; }
+    .back-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 44px;
+      color: var(--ink);
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 600;
+      margin-bottom: 16px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 24px;
+    }
+    h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 6px; }
+    .updated { font-size: 13px; color: var(--muted); margin-bottom: 24px; }
+    h2 { font-size: 16px; font-weight: 600; margin: 22px 0 8px; }
+    p, li { font-size: 14.5px; color: var(--ink); margin-bottom: 10px; }
+    ul { padding-left: 20px; margin-bottom: 12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <a class="back-link" href="./index.html">&larr; Kembali ke Almi</a>
+    <article class="card">
+      <h1>Syarat Layanan Almi</h1>
+      <p class="updated">Terakhir diperbarui: 12 Desember 2026</p>
+
+      <p>Dengan membuat akun atau menggunakan aplikasi <strong>Almi</strong> (versi Web, iOS, maupun Android), Anda menyetujui ketentuan penggunaan berikut:</p>
+
+      <h2>1. Ruang Lingkup Layanan</h2>
+      <p>Almi adalah alat bantu pencatatan pemasukan, pengeluaran, dan anggaran pribadi secara mandiri. Almi bukan layanan perbankan, akuntansi resmi, perpajakan, ataupun penasihat investasi keuangan.</p>
+
+      <h2>2. Keamanan Akun &amp; Tanggung Jawab Pengguna</h2>
+      <ul>
+        <li>Anda bertanggung jawab menjaga kerahasiaan sandi akun email, akses Google, serta kode PIN kunci aplikasi di perangkat Anda.</li>
+        <li>Jika perangkat Anda hilang atau tertinggal dalam kondisi masuk, Anda dapat mencabut sesi perangkat tersebut dari menu <em>Pengaturan &rarr; Perangkat yang Sedang Login</em>.</li>
+      </ul>
+
+      <h2>3. Ketersediaan &amp; Cadangan Data</h2>
+      <p>Kami berupaya menjaga layanan sinkronisasi cloud tetap andal dan aman, namun Anda tetap disarankan mengekspor cadangan JSON secara berkala untuk arsip pribadi Anda.</p>
+
+      <h2>4. Penghentian &amp; Penghapusan Akun</h2>
+      <p>Anda bebas berhenti menggunakan layanan dan menghapus akun beserta seluruh data Anda kapan saja melalui fitur <strong>Hapus Akun Permanen</strong> di dalam aplikasi.</p>
+    </article>
+  </div>
+</body>
+</html>

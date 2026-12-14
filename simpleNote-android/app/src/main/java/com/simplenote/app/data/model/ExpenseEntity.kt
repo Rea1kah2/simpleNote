@@ -21,12 +21,21 @@ data class ExpenseEntity(
     val categoryIcon: String = "sparkles",
     val updatedAt: String? = null,
     @ColumnInfo(defaultValue = "expense")
-    val type: String = "expense"
+    val type: String = "expense",
+    val deletedAt: String? = null,
+    @ColumnInfo(defaultValue = "0")
+    val isDirty: Boolean = false
 ) {
     fun parsedDate(): Date? = parseUtcIso(timestamp)
     fun parsedUpdatedDate(): Date? = updatedAt?.let { parseUtcIso(it) }
 
     companion object {
+        fun nowUtcIso(): String {
+            val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+            sdf.timeZone = TimeZone.getTimeZone("UTC")
+            return sdf.format(Date())
+        }
+
         fun parseUtcIso(iso: String): Date? {
             return try {
                 val parser = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {

@@ -33,6 +33,14 @@
       "destination": "/api/data.js"
     },
     {
+      "source": "/privacy",
+      "destination": "/simpleNote-ios/privacy.html"
+    },
+    {
+      "source": "/terms",
+      "destination": "/simpleNote-ios/terms.html"
+    },
+    {
       "source": "/",
       "destination": "/simpleNote-ios/index.html"
     },

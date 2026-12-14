@@ -214,26 +214,39 @@ const state = {
   categories: [],
   bookmarks: [],
   budgets: { monthlyTotalBudget: 0, categoryBudgets: {} },
-  
+  tombstones: { expenses: [], categories: [], bookmarks: [] },
+  budgetsDirty: false,
+  budgetsUpdatedAt: null,
+
+  // Account, Sync, Theme & Privacy State (Almi 2.0)
+  user: null,
+  profile: null,
+  themeMode: 'light', // 'light' | 'dark' | 'system'
+  lastSyncAt: null,
+  pendingSyncCount: 0,
+  syncStatus: 'synced', // 'synced' | 'syncing' | 'pending' | 'offline'
+  deviceSessionsCount: 1,
+  isAppLocked: false,
+
   // History Filter State
   historyMonth: new Date(),
   selectedHistoryDate: null,
   historySearchQuery: '',
   historyCategoryFilter: null,
-  
+
   // Stats State
   statsMonth: new Date(),
   statsTrendMode: 'weekly',
   statsSelectedWeekId: null,
   statsSelectedDay: null,
   shouldAutoScrollDaily: false,
-  
+
   // Add Expense Modal State
   addMode: 'expense', // 'expense' | 'income'
   addAmountString: '0',
   addCategory: null,
   addDate: new Date(),
-  
+
   // Edit Expense Modal State
   editingExpenseId: null,
   editAmountString: '0',
@@ -508,7 +521,13 @@ function formatMonthYear(dateObj) {
   return `${months[d.getMonth()]} ${d.getFullYear()}`;
 }
 
-const CLOUD_API_ORIGIN = 'https://simple-note-umber.vercel.app';
+const OWNER_USER_KEY = 'almi_owner_user_id';
+const SYNC_CURSOR_KEY = 'almi_last_sync_cursor';
+const TOMBSTONES_KEY = 'almi_tombstones';
+const BUDGET_META_KEY = 'almi_budget_meta';
+const THEME_STORAGE_KEY = 'almi_theme_mode';
+const APPLOCK_PIN_KEY = 'almi_applock_pin_hash';
+const APPLOCK_BIO_KEY = 'almi_applock_bio_enabled';
 
 function isNativeCapacitor() {
   return Boolean(
@@ -519,18 +538,73 @@ function isNativeCapacitor() {
   );
 }
 
-function getApiEndpoint() {
-  return isNativeCapacitor() ? `${CLOUD_API_ORIGIN}/api/data` : '/api/data';
+function resolveEffectiveTheme(mode) {
+  if (mode === 'dark') return 'dark';
+  if (mode === 'system') {
+    try {
+      return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    } catch (_) {
+      return 'light';
+    }
+  }
+  return 'light';
+}
+
+function applyThemeMode(mode, persist = true) {
+  const valid = ['light', 'dark', 'system'].includes(mode) ? mode : 'light';
+  state.themeMode = valid;
+  if (persist) {
+    try { localStorage.setItem(THEME_STORAGE_KEY, valid); } catch (_) {}
+  }
+
+  const resolved = resolveEffectiveTheme(valid);
+  const isDark = resolved === 'dark';
+  document.documentElement.dataset.theme = resolved;
+
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) {
+    themeMeta.setAttribute('content', isDark ? '#121110' : '#F8F5F0');
+  }
+
+  const selectEl = document.getElementById('select-theme-mode');
+  if (selectEl && selectEl.value !== valid) {
+    selectEl.value = valid;
+  }
+
+  if (isNativeCapacitor()) {
+    try {
+      const StatusBar = window.Capacitor?.Plugins?.StatusBar;
+      if (StatusBar) {
+        StatusBar.setStyle({
+          style: isDark ? 'DARK' : 'LIGHT',
+          backgroundColor: isDark ? '#121110' : '#F8F5F0'
+        }).catch(() => {});
+      }
+    } catch (_) {}
+  }
+}
+
+function initThemeManager() {
+  let saved = 'light';
+  try { saved = localStorage.getItem(THEME_STORAGE_KEY) || 'light'; } catch (_) {}
+  applyThemeMode(saved, false);
+
+  try {
+    if (window.matchMedia) {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      const onChange = () => {
+        if (state.themeMode === 'system') applyThemeMode('system', false);
+      };
+      if (mq.addEventListener) mq.addEventListener('change', onChange);
+      else if (mq.addListener) mq.addListener(onChange);
+    }
+  } catch (_) {}
 }
 
 function initNativeCapacitorBridge() {
   if (!isNativeCapacitor()) return;
-  try {
-    const StatusBar = window.Capacitor?.Plugins?.StatusBar;
-    if (StatusBar) {
-      StatusBar.setStyle({ style: 'LIGHT' }).catch(() => {});
-    }
-  } catch (_) {}
+  applyThemeMode(state.themeMode, false);
+  syncNativePrivacyShield();
 }
 
 function triggerHaptic(style = 'Light') {
@@ -545,9 +619,9 @@ function triggerHaptic(style = 'Light') {
   }
 }
 
-// MARK: - IndexedDB Storage Engine (Rock-Solid for iOS WebKit Standalone)
+// MARK: - IndexedDB Storage Engine (v2 — Multi-User Offline-First)
 const DB_NAME = 'simplenote_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 let dbInstance = null;
 
 function openDB() {
@@ -567,6 +641,12 @@ function openDB() {
       if (!db.objectStoreNames.contains('categories')) {
         db.createObjectStore('categories', { keyPath: 'id' });
       }
+      if (!db.objectStoreNames.contains('bookmarks')) {
+        db.createObjectStore('bookmarks', { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains('meta')) {
+        db.createObjectStore('meta', { keyPath: 'key' });
+      }
     };
     request.onsuccess = (e) => {
       dbInstance = e.target.result;
@@ -582,7 +662,7 @@ function openDB() {
 function idbGetAll(storeName) {
   return new Promise((resolve) => {
     openDB().then((db) => {
-      if (!db) return resolve(null);
+      if (!db || !db.objectStoreNames.contains(storeName)) return resolve(null);
       try {
         const tx = db.transaction(storeName, 'readonly');
         const store = tx.objectStore(storeName);
@@ -600,12 +680,12 @@ function idbGetAll(storeName) {
 function idbSaveAll(storeName, items) {
   return new Promise((resolve) => {
     openDB().then((db) => {
-      if (!db) return resolve(false);
+      if (!db || !db.objectStoreNames.contains(storeName)) return resolve(false);
       try {
         const tx = db.transaction(storeName, 'readwrite');
         const store = tx.objectStore(storeName);
         store.clear();
-        items.forEach((item) => store.put(item));
+        (items || []).forEach((item) => store.put(item));
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => resolve(false);
       } catch (err) {
@@ -616,128 +696,410 @@ function idbSaveAll(storeName, items) {
   });
 }
 
-// MARK: - Server Sync Engine (Solves iOS Safari vs Home Screen PWA Sandbox Barrier)
-let isSyncing = false;
-let lastLocalMutationAt = 0;
+function idbClearAllStores() {
+  return new Promise((resolve) => {
+    openDB().then((db) => {
+      if (!db) return resolve(true);
+      try {
+        const names = ['expenses', 'categories', 'bookmarks', 'meta'].filter((n) => db.objectStoreNames.contains(n));
+        if (names.length === 0) return resolve(true);
+        const tx = db.transaction(names, 'readwrite');
+        names.forEach((n) => tx.objectStore(n).clear());
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch (_) {
+        resolve(false);
+      }
+    });
+  });
+}
 
-async function syncWithServer() {
+// MARK: - Multi-User Supabase Offline-First Delta Sync Engine
+let isSyncing = false;
+let syncDebounceTimer = null;
+
+function ensureTombstoneBuckets() {
+  if (!state.tombstones || typeof state.tombstones !== 'object') {
+    state.tombstones = { expenses: [], categories: [], bookmarks: [] };
+  }
+  ['expenses', 'categories', 'bookmarks'].forEach((k) => {
+    if (!Array.isArray(state.tombstones[k])) state.tombstones[k] = [];
+  });
+}
+
+function recordTombstone(kind, item) {
+  if (!item || !item.id) return;
+  ensureTombstoneBuckets();
+  const nowIso = new Date().toISOString();
+  const list = state.tombstones[kind].filter((t) => t.id !== item.id);
+  list.push({
+    ...item,
+    deletedAt: nowIso,
+    updatedAt: nowIso,
+    isDirty: true
+  });
+  state.tombstones[kind] = list;
+}
+
+function getDirtyCount() {
+  ensureTombstoneBuckets();
+  let count = 0;
+  count += state.expenses.filter((e) => e.isDirty).length;
+  count += state.categories.filter((c) => c.isDirty).length;
+  count += state.bookmarks.filter((b) => b.isDirty).length;
+  count += state.tombstones.expenses.filter((t) => t.isDirty).length;
+  count += state.tombstones.categories.filter((t) => t.isDirty).length;
+  count += state.tombstones.bookmarks.filter((t) => t.isDirty).length;
+  if (state.budgetsDirty) count += 1;
+  return count;
+}
+
+function scheduleDeltaSync(delayMs = 500) {
+  if (syncDebounceTimer) clearTimeout(syncDebounceTimer);
+  syncDebounceTimer = setTimeout(() => {
+    syncWithSupabase({ force: true });
+  }, delayMs);
+}
+
+function updateSyncIndicator(status) {
+  const dirtyCount = getDirtyCount();
+  state.pendingSyncCount = dirtyCount;
+  const effective = status || (navigator.onLine ? (dirtyCount > 0 ? 'pending' : 'synced') : 'offline');
+  state.syncStatus = effective;
+
+  const headerDot = document.getElementById('header-sync-dot');
+  if (headerDot) {
+    headerDot.classList.remove('synced', 'pending', 'offline', 'syncing');
+    headerDot.classList.add(effective === 'syncing' ? 'pending' : effective);
+  }
+
+  const badge = document.getElementById('storage-status-badge');
+  if (badge) {
+    if (effective === 'offline') {
+      const pendingSuffix = dirtyCount > 0 ? ` (${dirtyCount} menunggu)` : '';
+      badge.innerHTML = `<span class="accent-dot" style="background:#D97706;"></span> Mode offline${pendingSuffix}`;
+    } else if (effective === 'syncing') {
+      badge.innerHTML = `<span class="accent-dot" style="background:#D97706;"></span> Menyinkronkan...`;
+    } else if (dirtyCount > 0 || effective === 'pending') {
+      badge.innerHTML = `<span class="accent-dot" style="background:#D97706;"></span> ${dirtyCount} perubahan menunggu sinkronisasi`;
+    } else {
+      const modeTag = window.AlmiCloud && window.AlmiCloud.getMode() === 'mock' ? ' (Lokal)' : '';
+      badge.innerHTML = `<span class="accent-dot" style="background:#059669;"></span> Cloud tersinkron${modeTag}`;
+    }
+  }
+}
+
+function toRemoteExpense(exp, uid) {
+  return {
+    id: exp.id,
+    user_id: uid,
+    amount: Number(exp.amount) || 0,
+    note: exp.note || '',
+    timestamp: exp.timestamp || new Date().toISOString(),
+    category_id: exp.categoryId || (exp.type === 'income' ? 'inc_other' : 'cat_other'),
+    category_name: exp.categoryName || 'Lainnya',
+    category_icon: exp.categoryIcon || 'sparkles',
+    type: exp.type === 'income' ? 'income' : 'expense',
+    updated_at: exp.updatedAt || new Date().toISOString(),
+    deleted_at: exp.deletedAt || null
+  };
+}
+
+function fromRemoteExpense(r) {
+  return {
+    id: r.id,
+    amount: Number(r.amount) || 0,
+    note: r.note || '',
+    timestamp: r.timestamp,
+    categoryId: r.category_id,
+    categoryName: r.category_name,
+    categoryIcon: r.category_icon || 'sparkles',
+    type: r.type === 'income' ? 'income' : 'expense',
+    updatedAt: r.updated_at || r.timestamp,
+    deletedAt: r.deleted_at || null,
+    isDirty: false
+  };
+}
+
+function toRemoteCategory(cat, uid) {
+  return {
+    id: cat.id,
+    user_id: uid,
+    name: cat.name || 'Kategori',
+    icon: cat.icon || 'sparkles',
+    is_default: Boolean(cat.isDefault),
+    type: cat.type === 'income' ? 'income' : 'expense',
+    updated_at: cat.updatedAt || new Date().toISOString(),
+    deleted_at: cat.deletedAt || null
+  };
+}
+
+function fromRemoteCategory(r) {
+  return {
+    id: r.id,
+    name: r.name,
+    icon: r.icon || 'sparkles',
+    isDefault: Boolean(r.is_default),
+    type: r.type === 'income' ? 'income' : 'expense',
+    updatedAt: r.updated_at || new Date().toISOString(),
+    deletedAt: r.deleted_at || null,
+    isDirty: false
+  };
+}
+
+function toRemoteBookmark(bm, uid) {
+  return {
+    id: bm.id,
+    user_id: uid,
+    title: bm.title || 'Favorit',
+    amount: Number(bm.amount) || 0,
+    category_id: bm.categoryId || 'cat_other',
+    category_name: bm.categoryName || 'Lainnya',
+    category_icon: bm.categoryIcon || 'sparkles',
+    note: bm.note || '',
+    type: bm.type === 'income' ? 'income' : 'expense',
+    updated_at: bm.updatedAt || new Date().toISOString(),
+    deleted_at: bm.deletedAt || null
+  };
+}
+
+function fromRemoteBookmark(r) {
+  return {
+    id: r.id,
+    title: r.title,
+    amount: Number(r.amount) || 0,
+    categoryId: r.category_id,
+    categoryName: r.category_name,
+    categoryIcon: r.category_icon || 'sparkles',
+    note: r.note || '',
+    type: r.type === 'income' ? 'income' : 'expense',
+    updatedAt: r.updated_at || new Date().toISOString(),
+    deletedAt: r.deleted_at || null,
+    isDirty: false
+  };
+}
+
+function mergeDeltaList(localActive, localTombstones, remoteRows, fromRemoteFn) {
+  const activeMap = new Map(localActive.map((item) => [item.id, item]));
+  const tombMap = new Map(localTombstones.map((item) => [item.id, item]));
+  let changed = false;
+
+  (remoteRows || []).forEach((raw) => {
+    const item = fromRemoteFn(raw);
+    const remoteTs = new Date(item.updatedAt || 0).getTime();
+    const existingActive = activeMap.get(item.id);
+    const existingTomb = tombMap.get(item.id);
+    const localTs = Math.max(
+      existingActive ? new Date(existingActive.updatedAt || existingActive.timestamp || 0).getTime() : 0,
+      existingTomb ? new Date(existingTomb.updatedAt || existingTomb.deletedAt || 0).getTime() : 0
+    );
+
+    if (remoteTs < localTs && ((existingActive && existingActive.isDirty) || (existingTomb && existingTomb.isDirty))) {
+      return;
+    }
+
+    if (item.deletedAt) {
+      if (existingActive) {
+        activeMap.delete(item.id);
+        changed = true;
+      }
+      tombMap.set(item.id, { ...item, isDirty: false });
+    } else {
+      tombMap.delete(item.id);
+      const prevStr = existingActive ? JSON.stringify({ ...existingActive, isDirty: false }) : '';
+      const nextStr = JSON.stringify({ ...item, isDirty: false });
+      if (prevStr !== nextStr) {
+        activeMap.set(item.id, { ...item, isDirty: false });
+        changed = true;
+      }
+    }
+  });
+
+  // Prune synced tombstones older than 30 days
+  const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  const prunedTombs = Array.from(tombMap.values()).filter((t) => {
+    if (t.isDirty) return true;
+    return new Date(t.deletedAt || t.updatedAt || 0).getTime() >= cutoff;
+  });
+
+  return {
+    active: Array.from(activeMap.values()),
+    tombstones: prunedTombs,
+    changed
+  };
+}
+
+async function syncWithSupabase({ force = false, showFeedback = false } = {}) {
+  if (!window.AlmiCloud || !window.AlmiCloud.isReady()) return;
+  const session = window.AlmiCloud.getSession();
+  if (!session?.user?.id) return;
   if (isSyncing) return;
-  if (Date.now() - lastLocalMutationAt < 6000) return;
+
+  if (!navigator.onLine && window.AlmiCloud.getMode() === 'live') {
+    updateSyncIndicator('offline');
+    if (showFeedback) {
+      showToast({ type: 'info', title: 'Mode Offline', message: 'Perubahan tersimpan aman di perangkat dan akan tersinkron saat online.' });
+    }
+    return;
+  }
+
   isSyncing = true;
+  updateSyncIndicator('syncing');
 
   try {
-    const res = await fetch(getApiEndpoint(), { cache: 'no-store' });
-    if (res.ok) {
-      const serverData = await res.json();
-      const serverExpenses = Array.isArray(serverData.expenses) ? serverData.expenses : [];
-      const serverCategories = Array.isArray(serverData.categories) && serverData.categories.length > 0
-        ? serverData.categories
-        : [];
-      const serverBookmarks = Array.isArray(serverData.bookmarks) ? serverData.bookmarks : null;
-      const serverBudgets = (serverData.budgets && typeof serverData.budgets === 'object') ? serverData.budgets : null;
+    const uid = session.user.id;
+    ensureTombstoneBuckets();
 
-      // Fast signature check to avoid useless re-renders when data is unchanged
-      const serverSig = JSON.stringify(serverExpenses) + '|' + JSON.stringify(serverCategories) + '|' + JSON.stringify(serverBookmarks) + '|' + JSON.stringify(serverBudgets);
-      const localSig = JSON.stringify(state.expenses) + '|' + JSON.stringify(state.categories) + '|' + JSON.stringify(state.bookmarks) + '|' + JSON.stringify(state.budgets);
+    // 1. Check device session revocation & heartbeat
+    const hb = await window.AlmiCloud.heartbeatDeviceSession();
+    if (hb && hb.revoked) {
+      isSyncing = false;
+      await handleForcedRemoteLogout();
+      return;
+    }
 
-      if (serverSig === localSig) {
-        updateSyncIndicator(true);
-        return;
+    // 2. Push dirty records & tombstones
+    const dirtyExpenses = [
+      ...state.expenses.filter((e) => e.isDirty),
+      ...state.tombstones.expenses.filter((t) => t.isDirty)
+    ];
+    if (dirtyExpenses.length > 0) {
+      await window.AlmiCloud.upsertTable('expenses', dirtyExpenses.map((e) => toRemoteExpense(e, uid)));
+      state.expenses.forEach((e) => { if (e.isDirty) e.isDirty = false; });
+      state.tombstones.expenses.forEach((t) => { if (t.isDirty) t.isDirty = false; });
+    }
+
+    const dirtyCats = [
+      ...state.categories.filter((c) => c.isDirty),
+      ...state.tombstones.categories.filter((t) => t.isDirty)
+    ];
+    if (dirtyCats.length > 0) {
+      await window.AlmiCloud.upsertTable('categories', dirtyCats.map((c) => toRemoteCategory(c, uid)));
+      state.categories.forEach((c) => { if (c.isDirty) c.isDirty = false; });
+      state.tombstones.categories.forEach((t) => { if (t.isDirty) t.isDirty = false; });
+    }
+
+    const dirtyBookmarks = [
+      ...state.bookmarks.filter((b) => b.isDirty),
+      ...state.tombstones.bookmarks.filter((t) => t.isDirty)
+    ];
+    if (dirtyBookmarks.length > 0) {
+      await window.AlmiCloud.upsertTable('bookmarks', dirtyBookmarks.map((b) => toRemoteBookmark(b, uid)));
+      state.bookmarks.forEach((b) => { if (b.isDirty) b.isDirty = false; });
+      state.tombstones.bookmarks.forEach((t) => { if (t.isDirty) t.isDirty = false; });
+    }
+
+    if (state.budgetsDirty) {
+      const bUpdated = state.budgetsUpdatedAt || new Date().toISOString();
+      await window.AlmiCloud.upsertTable('user_budgets', [{
+        user_id: uid,
+        monthly_total_budget: Number(state.budgets?.monthlyTotalBudget) || 0,
+        category_budgets: state.budgets?.categoryBudgets || {},
+        updated_at: bUpdated
+      }]);
+      state.budgetsDirty = false;
+      state.budgetsUpdatedAt = bUpdated;
+    }
+
+    // 3. Pull delta changes since lastSyncCursor
+    let cursor = null;
+    try { cursor = localStorage.getItem(SYNC_CURSOR_KEY) || null; } catch (_) {}
+
+    const [remExp, remCat, remBm, remBud] = await Promise.all([
+      window.AlmiCloud.pullDelta('expenses', cursor),
+      window.AlmiCloud.pullDelta('categories', cursor),
+      window.AlmiCloud.pullDelta('bookmarks', cursor),
+      window.AlmiCloud.pullDelta('user_budgets', cursor)
+    ]);
+
+    let anyChanged = false;
+
+    const expMerged = mergeDeltaList(state.expenses, state.tombstones.expenses, remExp, fromRemoteExpense);
+    if (expMerged.changed) {
+      state.expenses = expMerged.active.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+      anyChanged = true;
+    }
+    state.tombstones.expenses = expMerged.tombstones;
+
+    const catMerged = mergeDeltaList(state.categories, state.tombstones.categories, remCat, fromRemoteCategory);
+    if (catMerged.changed) {
+      state.categories = catMerged.active;
+      anyChanged = true;
+    }
+    state.tombstones.categories = catMerged.tombstones;
+
+    const bmMerged = mergeDeltaList(state.bookmarks, state.tombstones.bookmarks, remBm, fromRemoteBookmark);
+    if (bmMerged.changed) {
+      state.bookmarks = bmMerged.active;
+      anyChanged = true;
+    }
+    state.tombstones.bookmarks = bmMerged.tombstones;
+
+    if (Array.isArray(remBud) && remBud.length > 0) {
+      const rb = remBud[remBud.length - 1];
+      const remoteTs = new Date(rb.updated_at || 0).getTime();
+      const localTs = new Date(state.budgetsUpdatedAt || 0).getTime();
+      if (!state.budgetsDirty && remoteTs >= localTs) {
+        state.budgets = {
+          monthlyTotalBudget: Number(rb.monthly_total_budget) || 0,
+          categoryBudgets: rb.category_budgets && typeof rb.category_budgets === 'object' ? rb.category_budgets : {}
+        };
+        state.budgetsUpdatedAt = rb.updated_at;
+        anyChanged = true;
       }
+    }
 
-      // Reconcile: If server is empty but local has data, upload local data to server
-      if (serverExpenses.length === 0 && state.expenses.length > 0) {
-        await pushDataToServer();
-      } else if (serverExpenses.length > 0 || serverBookmarks || serverBudgets) {
-        // Merge expenses: union by id, preserving server's authoritative version
-        if (serverExpenses.length > 0) {
-          const localMap = new Map(state.expenses.map(e => [e.id, e]));
-          serverExpenses.forEach(se => {
-            localMap.set(se.id, se);
-          });
-          state.expenses = Array.from(localMap.values()).sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-        }
+    // Advance sync cursor
+    const allUpdated = [
+      ...remExp.map((r) => r.updated_at),
+      ...remCat.map((r) => r.updated_at),
+      ...remBm.map((r) => r.updated_at),
+      ...remBud.map((r) => r.updated_at)
+    ].filter(Boolean);
+    const nextCursor = allUpdated.length > 0
+      ? allUpdated.sort()[allUpdated.length - 1]
+      : (cursor || new Date().toISOString());
+    try { localStorage.setItem(SYNC_CURSOR_KEY, nextCursor); } catch (_) {}
+    state.lastSyncAt = new Date().toISOString();
 
-        if (serverCategories.length > 0) {
-          state.categories = serverCategories;
-        }
+    // Refresh profile & active devices count
+    const [prof, devSessions] = await Promise.all([
+      window.AlmiCloud.getProfile().catch(() => null),
+      window.AlmiCloud.listDeviceSessions().catch(() => [])
+    ]);
+    if (prof) state.profile = prof;
+    if (Array.isArray(devSessions) && devSessions.length > 0) {
+      state.deviceSessionsCount = devSessions.length;
+    }
 
-        if (serverBookmarks && serverBookmarks.length > 0) {
-          const bmMap = new Map(state.bookmarks.map(b => [b.id, b]));
-          serverBookmarks.forEach(sb => bmMap.set(sb.id, sb));
-          state.bookmarks = Array.from(bmMap.values());
-        }
+    sanitizeData();
+    persistLocalStateOnly();
+    renderAccountIdentity();
+    if (anyChanged || force) renderAll();
+    updateSyncIndicator('synced');
 
-        const localBudgetEmpty = (!state.budgets || (state.budgets.monthlyTotalBudget === 0 && Object.keys(state.budgets.categoryBudgets || {}).length === 0));
-        if (serverBudgets && localBudgetEmpty) {
-          state.budgets = {
-            monthlyTotalBudget: Number(serverBudgets.monthlyTotalBudget) || 0,
-            categoryBudgets: serverBudgets.categoryBudgets && typeof serverBudgets.categoryBudgets === 'object' ? serverBudgets.categoryBudgets : {}
-          };
-        }
-
-        sanitizeData();
-
-        // Save merged data locally
-        idbSaveAll('categories', state.categories);
-        idbSaveAll('expenses', state.expenses);
-        try {
-          localStorage.setItem('simplenote_categories', JSON.stringify(state.categories));
-          localStorage.setItem('simplenote_expenses', JSON.stringify(state.expenses));
-          localStorage.setItem('simplenote_bookmarks', JSON.stringify(state.bookmarks));
-          localStorage.setItem('simplenote_budgets', JSON.stringify(state.budgets));
-        } catch (e) {}
-
-        renderAll();
-      }
-
-      updateSyncIndicator(true);
+    if (showFeedback) {
+      showToast({ type: 'success', title: 'Sinkronisasi Selesai', message: 'Seluruh catatanmu sudah paling baru.' });
     }
   } catch (err) {
-    console.log('Server sync offline or unreachable:', err);
-    updateSyncIndicator(false);
+    console.warn('Supabase delta sync note:', err?.message || err);
+    updateSyncIndicator(navigator.onLine ? 'pending' : 'offline');
+    if (showFeedback) {
+      showToast({ type: 'error', title: 'Sinkronisasi Tertunda', message: err?.message || 'Periksa koneksi internetmu.' });
+    }
   } finally {
     isSyncing = false;
   }
 }
 
-async function pushDataToServer() {
-  try {
-    const payload = {
-      expenses: state.expenses,
-      categories: state.categories,
-      bookmarks: state.bookmarks,
-      budgets: state.budgets,
-      lastUpdated: new Date().toISOString()
-    };
-    const res = await fetch(getApiEndpoint(), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    if (res.ok) {
-      updateSyncIndicator(true);
-    }
-  } catch (e) {
-    console.log('Error pushing data to server:', e);
-    updateSyncIndicator(false);
-  }
-}
-
-function updateSyncIndicator(isOnline) {
-  const badge = document.getElementById('storage-status-badge');
-  if (badge) {
-    if (isOnline) {
-      badge.innerHTML = '<span class="accent-dot" style="background:#10B981;"></span> Cloud Tersinkron (24/7)';
-    } else {
-      badge.innerHTML = '<span class="accent-dot" style="background:#F59E0B;"></span> Lokal Offline (IndexedDB)';
-    }
-  }
-}
-
 // MARK: - Data Sanitization & Self-Healing
 function sanitizeData() {
-  if (Array.isArray(state.categories)) {
+  ensureTombstoneBuckets();
+  const nowIso = new Date().toISOString();
+
+  if (!Array.isArray(state.categories) || state.categories.length === 0) {
+    state.categories = [...DEFAULT_CATEGORIES, ...DEFAULT_INCOME_CATEGORIES].map((c) => ({ ...c, updatedAt: nowIso }));
+  } else {
     state.categories.forEach((cat) => {
       if (!cat.type) cat.type = 'expense';
       if (!cat.icon || !SVG_ICONS[cat.icon]) {
@@ -750,31 +1112,44 @@ function sanitizeData() {
           cat.icon = 'sparkles';
         }
       }
+      if (!cat.updatedAt) cat.updatedAt = nowIso;
       delete cat.emoji;
     });
 
+    const hasExpenseCats = state.categories.some((c) => c.type !== 'income');
+    if (!hasExpenseCats) {
+      state.categories.unshift(...DEFAULT_CATEGORIES.map((c) => ({ ...c, updatedAt: nowIso })));
+    }
     const hasIncomeCats = state.categories.some((c) => c.type === 'income');
     if (!hasIncomeCats) {
-      state.categories.push(...DEFAULT_INCOME_CATEGORIES);
-      idbSaveAll('categories', state.categories);
+      state.categories.push(...DEFAULT_INCOME_CATEGORIES.map((c) => ({ ...c, updatedAt: nowIso })));
     }
   }
 
-  if (Array.isArray(state.expenses)) {
-    state.expenses.forEach((exp) => {
-      if (!exp.type) exp.type = 'expense';
-      exp.categoryIcon = resolveCategoryIconName(exp);
-      delete exp.categoryEmoji;
-      delete exp.emoji;
-    });
+  if (!Array.isArray(state.expenses)) {
+    state.expenses = [];
+  } else {
+    state.expenses = state.expenses
+      .filter((exp) => exp && !exp.deletedAt)
+      .map((exp) => {
+        if (!exp.type) exp.type = 'expense';
+        exp.categoryIcon = resolveCategoryIconName(exp);
+        if (!exp.updatedAt) exp.updatedAt = exp.timestamp || nowIso;
+        delete exp.categoryEmoji;
+        delete exp.emoji;
+        return exp;
+      })
+      .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
   }
 
   if (!Array.isArray(state.bookmarks)) {
-    state.bookmarks = [...DEFAULT_BOOKMARKS];
+    state.bookmarks = DEFAULT_BOOKMARKS.map((b) => ({ ...b, updatedAt: nowIso }));
   } else {
+    state.bookmarks = state.bookmarks.filter((b) => b && !b.deletedAt);
     state.bookmarks.forEach((bm) => {
       if (!bm.type) bm.type = 'expense';
       if (typeof bm.note !== 'string') bm.note = '';
+      if (!bm.updatedAt) bm.updatedAt = nowIso;
     });
   }
 
@@ -788,93 +1163,228 @@ function sanitizeData() {
   }
 }
 
-// MARK: - Persistence
-async function loadData() {
-  // Request storage persistence from iOS WebKit
-  if (navigator.storage && navigator.storage.persist) {
-    try {
-      const isPersisted = await navigator.storage.persist();
-      console.log('Storage persisted status:', isPersisted);
-    } catch (e) {
-      console.log('Error requesting persistence:', e);
+function persistLocalStateOnly() {
+  ensureTombstoneBuckets();
+  idbSaveAll('categories', state.categories);
+  idbSaveAll('expenses', state.expenses);
+  idbSaveAll('bookmarks', state.bookmarks);
+  try {
+    localStorage.setItem('simplenote_categories', JSON.stringify(state.categories));
+    localStorage.setItem('simplenote_expenses', JSON.stringify(state.expenses));
+    localStorage.setItem('simplenote_bookmarks', JSON.stringify(state.bookmarks));
+    localStorage.setItem('simplenote_budgets', JSON.stringify(state.budgets));
+    localStorage.setItem(TOMBSTONES_KEY, JSON.stringify(state.tombstones));
+    localStorage.setItem(BUDGET_META_KEY, JSON.stringify({
+      dirty: Boolean(state.budgetsDirty),
+      updatedAt: state.budgetsUpdatedAt
+    }));
+  } catch (e) {
+    console.error('LocalStorage write error:', e);
+  }
+}
+
+async function wipeAllLocalFinancialData({ clearAppLock = true } = {}) {
+  await idbClearAllStores();
+  const keysToRemove = [
+    'simplenote_categories',
+    'simplenote_expenses',
+    'simplenote_bookmarks',
+    'simplenote_budgets',
+    OWNER_USER_KEY,
+    SYNC_CURSOR_KEY,
+    TOMBSTONES_KEY,
+    BUDGET_META_KEY,
+    'sn_delete_password_hash'
+  ];
+  if (clearAppLock) {
+    keysToRemove.push(APPLOCK_PIN_KEY, APPLOCK_BIO_KEY);
+  }
+  keysToRemove.forEach((k) => {
+    try { localStorage.removeItem(k); } catch (_) {}
+  });
+
+  state.expenses = [];
+  state.categories = [...DEFAULT_CATEGORIES, ...DEFAULT_INCOME_CATEGORIES];
+  state.bookmarks = [...DEFAULT_BOOKMARKS];
+  state.budgets = { monthlyTotalBudget: 0, categoryBudgets: {} };
+  state.tombstones = { expenses: [], categories: [], bookmarks: [] };
+  state.budgetsDirty = false;
+  state.budgetsUpdatedAt = null;
+  state.lastSyncAt = null;
+  state.pendingSyncCount = 0;
+  state.isAppLocked = false;
+  syncNativePrivacyShield();
+}
+
+// MARK: - Persistence & Multi-User Local Bootstrap
+async function detectUnclaimedLegacyRecords() {
+  let owner = null;
+  try { owner = localStorage.getItem(OWNER_USER_KEY); } catch (_) {}
+  if (owner) return null;
+
+  const dbExpenses = (await idbGetAll('expenses')) || [];
+  let lsExpenses = [];
+  try { lsExpenses = JSON.parse(localStorage.getItem('simplenote_expenses') || '[]'); } catch (_) {}
+  const mergedExp = dbExpenses.length > 0 ? dbExpenses : lsExpenses;
+
+  const dbCats = (await idbGetAll('categories')) || [];
+  let lsCats = [];
+  try { lsCats = JSON.parse(localStorage.getItem('simplenote_categories') || '[]'); } catch (_) {}
+  const cats = dbCats.length > 0 ? dbCats : lsCats;
+  const customCats = (cats || []).filter((c) => c && !c.isDefault);
+
+  if ((mergedExp && mergedExp.length > 0) || customCats.length > 0) {
+    return {
+      expenses: mergedExp || [],
+      categories: cats || [],
+      customCatCount: customCats.length
+    };
+  }
+  return null;
+}
+
+function promptLegacyMigrationModal(legacyInfo, uid) {
+  return new Promise((resolve) => {
+    const modal = document.getElementById('modal-legacy-migration');
+    const msgEl = document.getElementById('legacy-migration-message');
+    const btnMigrate = document.getElementById('btn-legacy-migrate');
+    const btnDiscard = document.getElementById('btn-legacy-discard');
+    if (!modal || !btnMigrate || !btnDiscard) {
+      resolve('migrate');
+      return;
     }
+
+    const expCount = legacyInfo.expenses.length;
+    const catNote = legacyInfo.customCatCount > 0 ? ` dan ${legacyInfo.customCatCount} kategori khusus` : '';
+    if (msgEl) {
+      msgEl.textContent = `Ditemukan ${expCount} transaksi lama${catNote} di perangkat ini sebelum pembaruan Almi 2.0. Pindahkan ke akun barumu atau pilih Abaikan untuk menghapus catatan lama ini.`;
+    }
+
+    const cleanup = (choice) => {
+      modal.classList.remove('open');
+      btnMigrate.removeEventListener('click', onMigrate);
+      btnDiscard.removeEventListener('click', onDiscard);
+      resolve(choice);
+    };
+    const onMigrate = () => { triggerHaptic(); cleanup('migrate'); };
+    const onDiscard = () => { triggerHaptic(); cleanup('discard'); };
+
+    btnMigrate.addEventListener('click', onMigrate);
+    btnDiscard.addEventListener('click', onDiscard);
+    modal.classList.add('open');
+  });
+}
+
+async function loadDataForUser(uid) {
+  if (navigator.storage && navigator.storage.persist) {
+    navigator.storage.persist().catch(() => {});
   }
 
-  // 1. Try loading from IndexedDB first
+  let currentOwner = null;
+  try { currentOwner = localStorage.getItem(OWNER_USER_KEY); } catch (_) {}
+
+  // Cross-user isolation guard: wipe any leftover data from a different user
+  if (currentOwner && currentOwner !== uid) {
+    await wipeAllLocalFinancialData({ clearAppLock: true });
+    currentOwner = null;
+  }
+
+  // One-time pre-v2.0 Legacy Migration prompt
+  if (!currentOwner) {
+    const legacy = await detectUnclaimedLegacyRecords();
+    if (legacy) {
+      // Load defaults in background while prompting user
+      const choice = await promptLegacyMigrationModal(legacy, uid);
+      if (choice === 'discard') {
+        await wipeAllLocalFinancialData({ clearAppLock: false });
+      } else {
+        const nowIso = new Date().toISOString();
+        state.expenses = (legacy.expenses || []).map((e) => ({ ...e, updatedAt: e.updatedAt || nowIso, isDirty: true }));
+        state.categories = (legacy.categories && legacy.categories.length > 0 ? legacy.categories : [...DEFAULT_CATEGORIES, ...DEFAULT_INCOME_CATEGORIES])
+          .map((c) => ({ ...c, updatedAt: c.updatedAt || nowIso, isDirty: true }));
+        try {
+          const rawBm = localStorage.getItem('simplenote_bookmarks');
+          state.bookmarks = (rawBm ? JSON.parse(rawBm) : [...DEFAULT_BOOKMARKS]).map((b) => ({ ...b, updatedAt: b.updatedAt || nowIso, isDirty: true }));
+          const rawBud = localStorage.getItem('simplenote_budgets');
+          if (rawBud) {
+            state.budgets = JSON.parse(rawBud);
+            state.budgetsDirty = true;
+            state.budgetsUpdatedAt = nowIso;
+          }
+        } catch (_) {}
+        sanitizeData();
+        persistLocalStateOnly();
+        showToast({ type: 'success', title: 'Catatan Lama Dipindahkan', message: `${state.expenses.length} transaksi siap disinkronkan ke akunmu.` });
+      }
+    }
+    try { localStorage.setItem(OWNER_USER_KEY, uid); } catch (_) {}
+  }
+
+  // 1. Load from IndexedDB / localStorage
   const dbExpenses = await idbGetAll('expenses');
   const dbCategories = await idbGetAll('categories');
+  const dbBookmarks = await idbGetAll('bookmarks');
 
   if (dbCategories && dbCategories.length > 0) {
     state.categories = dbCategories;
   } else {
-    // Check localStorage fallback
     const storedCats = localStorage.getItem('simplenote_categories');
-    state.categories = storedCats ? JSON.parse(storedCats) : DEFAULT_CATEGORIES;
-    idbSaveAll('categories', state.categories);
+    state.categories = storedCats ? JSON.parse(storedCats) : [...DEFAULT_CATEGORIES, ...DEFAULT_INCOME_CATEGORIES];
   }
 
   if (dbExpenses && dbExpenses.length > 0) {
     state.expenses = dbExpenses;
   } else {
-    // Check localStorage fallback
     const storedExpenses = localStorage.getItem('simplenote_expenses');
     state.expenses = storedExpenses ? JSON.parse(storedExpenses) : [];
-    if (state.expenses.length > 0) {
-      idbSaveAll('expenses', state.expenses);
+  }
+
+  if (dbBookmarks && dbBookmarks.length > 0) {
+    state.bookmarks = dbBookmarks;
+  } else {
+    try {
+      const rawBm = localStorage.getItem('simplenote_bookmarks');
+      state.bookmarks = rawBm !== null ? JSON.parse(rawBm) : [...DEFAULT_BOOKMARKS];
+    } catch (_) {
+      state.bookmarks = [...DEFAULT_BOOKMARKS];
     }
   }
 
-  // Load Bookmarks & Budgets from localStorage
   try {
-    const rawBm = localStorage.getItem('simplenote_bookmarks');
-    state.bookmarks = rawBm !== null ? JSON.parse(rawBm) : [...DEFAULT_BOOKMARKS];
     const rawBudgets = localStorage.getItem('simplenote_budgets');
     state.budgets = rawBudgets ? JSON.parse(rawBudgets) : { monthlyTotalBudget: 0, categoryBudgets: {} };
-  } catch (e) {
-    state.bookmarks = [...DEFAULT_BOOKMARKS];
+    const rawTombs = localStorage.getItem(TOMBSTONES_KEY);
+    state.tombstones = rawTombs ? JSON.parse(rawTombs) : { expenses: [], categories: [], bookmarks: [] };
+    const rawBMeta = localStorage.getItem(BUDGET_META_KEY);
+    if (rawBMeta) {
+      const parsedMeta = JSON.parse(rawBMeta);
+      state.budgetsDirty = Boolean(parsedMeta.dirty);
+      state.budgetsUpdatedAt = parsedMeta.updatedAt || null;
+    }
+  } catch (_) {
     state.budgets = { monthlyTotalBudget: 0, categoryBudgets: {} };
+    state.tombstones = { expenses: [], categories: [], bookmarks: [] };
   }
 
   sanitizeData();
-
-  // Dual redundancy: sync to localStorage
-  try {
-    localStorage.setItem('simplenote_categories', JSON.stringify(state.categories));
-    localStorage.setItem('simplenote_expenses', JSON.stringify(state.expenses));
-    localStorage.setItem('simplenote_bookmarks', JSON.stringify(state.bookmarks));
-    localStorage.setItem('simplenote_budgets', JSON.stringify(state.budgets));
-  } catch (e) {}
-
+  persistLocalStateOnly();
   renderAll();
+  updateSyncIndicator();
 
-  // Immediately sync with server
-  await syncWithServer();
+  await syncWithSupabase({ force: true });
 }
 
 function saveData() {
-  lastLocalMutationAt = Date.now();
-  // Dual write: IndexedDB + localStorage (immediate UI responsiveness)
-  idbSaveAll('categories', state.categories);
-  idbSaveAll('expenses', state.expenses);
-
-  try {
-    localStorage.setItem('simplenote_categories', JSON.stringify(state.categories));
-    localStorage.setItem('simplenote_expenses', JSON.stringify(state.expenses));
-    localStorage.setItem('simplenote_bookmarks', JSON.stringify(state.bookmarks));
-    localStorage.setItem('simplenote_budgets', JSON.stringify(state.budgets));
-  } catch (e) {
-    console.error('LocalStorage write error:', e);
-  }
-
-  // Background push to server
-  pushDataToServer();
+  persistLocalStateOnly();
+  updateSyncIndicator(navigator.onLine ? 'pending' : 'offline');
+  scheduleDeltaSync(400);
 }
 
 // MARK: - Backup Export & Import (Safety Net)
 function exportBackupJSON() {
   const backupPayload = {
     app: 'Almi',
-    version: '1.4.0',
+    version: '2.0.0',
     exportDate: new Date().toISOString(),
     totalExpenses: state.expenses.length,
     categories: state.categories,
@@ -924,15 +1434,18 @@ function importBackupJSON(file) {
     try {
       const parsed = JSON.parse(e.target.result);
       if (Array.isArray(parsed.expenses)) {
-        state.expenses = parsed.expenses;
+        const nowIso = new Date().toISOString();
+        state.expenses = parsed.expenses.map((item) => ({ ...item, updatedAt: nowIso, isDirty: true }));
         if (Array.isArray(parsed.categories) && parsed.categories.length > 0) {
-          state.categories = parsed.categories;
+          state.categories = parsed.categories.map((c) => ({ ...c, updatedAt: nowIso, isDirty: true }));
         }
         if (Array.isArray(parsed.bookmarks)) {
-          state.bookmarks = parsed.bookmarks;
+          state.bookmarks = parsed.bookmarks.map((b) => ({ ...b, updatedAt: nowIso, isDirty: true }));
         }
         if (parsed.budgets && typeof parsed.budgets === 'object') {
           state.budgets = parsed.budgets;
+          state.budgetsDirty = true;
+          state.budgetsUpdatedAt = nowIso;
         }
         sanitizeData();
         saveData();
@@ -1044,9 +1557,12 @@ function attachSheetSwipeToDismiss(modalBackdrop, sheetElement, onDismiss) {
 }
 
 // MARK: - DOM Initialization
+let appBackgroundedAt = 0;
+
 document.addEventListener('DOMContentLoaded', async () => {
+  initThemeManager();
   initNativeCapacitorBridge();
-  await loadData();
+
   setupNavigation();
   setupTodayTab();
   setupIncomeTab();
@@ -1058,65 +1574,109 @@ document.addEventListener('DOMContentLoaded', async () => {
   setupCategoryManagerModal();
   setupBudgetManagerModal();
   setupConfirmModal();
-  setupAuthModal();
-
-  renderAll();
-
-  // Instant server sync
-  syncWithServer();
+  setupAuthGate();
+  setupAppLock();
+  setupAccountModals();
+  setupLegalDocModal();
 
   // Setup natural swipe-down to dismiss on all sheets
-  attachSheetSwipeToDismiss(
-    document.getElementById('modal-add-expense'),
-    document.querySelector('#modal-add-expense .modal-sheet'),
-    () => { document.getElementById('modal-add-expense').classList.remove('open'); }
-  );
-
-  attachSheetSwipeToDismiss(
-    document.getElementById('modal-edit-expense'),
-    document.querySelector('#modal-edit-expense .modal-sheet'),
-    () => { document.getElementById('modal-edit-expense').classList.remove('open'); }
-  );
-
-  attachSheetSwipeToDismiss(
-    document.getElementById('modal-cat-manager'),
-    document.querySelector('#modal-cat-manager .modal-sheet'),
-    () => { document.getElementById('modal-cat-manager').classList.remove('open'); }
-  );
-
-  attachSheetSwipeToDismiss(
-    document.getElementById('modal-budget-manager'),
-    document.querySelector('#modal-budget-manager .modal-sheet'),
-    () => { document.getElementById('modal-budget-manager').classList.remove('open'); }
-  );
-
-  attachSheetSwipeToDismiss(
-    document.getElementById('modal-confirm-dialog'),
-    document.querySelector('#modal-confirm-dialog .modal-sheet'),
-    () => { document.getElementById('modal-confirm-dialog').classList.remove('open'); }
-  );
-
-  attachSheetSwipeToDismiss(
-    document.getElementById('modal-delete-password'),
-    document.querySelector('#modal-delete-password .modal-sheet'),
-    () => { document.getElementById('modal-delete-password').classList.remove('open'); }
-  );
-
-  // Re-sync when app becomes visible or reconnected
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
-      syncWithServer();
+  const swipeableModalIds = [
+    'modal-add-expense',
+    'modal-edit-expense',
+    'modal-cat-manager',
+    'modal-budget-manager',
+    'modal-confirm-dialog',
+    'modal-account-danger-confirm',
+    'modal-change-password',
+    'modal-edit-profile',
+    'modal-applock-settings',
+    'modal-device-sessions',
+    'modal-admin-stats',
+    'modal-legal-doc'
+  ];
+  swipeableModalIds.forEach((id) => {
+    const backdrop = document.getElementById(id);
+    const sheet = backdrop ? backdrop.querySelector('.modal-sheet') : null;
+    if (backdrop && sheet) {
+      attachSheetSwipeToDismiss(backdrop, sheet, () => backdrop.classList.remove('open'));
     }
   });
 
-  window.addEventListener('online', syncWithServer);
+  // Handle deep-link callback from native iOS ASWebAuthenticationSession / Universal Link
+  window.addEventListener('almi:deep-link', async (ev) => {
+    const url = ev?.detail?.url;
+    if (!url || !window.AlmiCloud) return;
+    try {
+      const cb = await window.AlmiCloud.handleUrlCallback(url);
+      if (cb?.handled) {
+        if (cb.recovery) {
+          showAuthGate('recovery');
+        } else if (cb.session) {
+          await enterAuthenticatedApp(cb.session);
+        }
+      }
+    } catch (err) {
+      showToast({ type: 'error', title: 'Gagal Memproses Tautan', message: err?.message || 'Silakan coba masuk lagi.' });
+    }
+  });
 
-  // Periodic poll every 5s to keep Safari and Home Screen PWA synchronized
-  setInterval(syncWithServer, 5000);
+  // Process web OAuth / password recovery redirect callback if present
+  let recoveryRequested = false;
+  if (window.AlmiCloud && window.AlmiCloud.isReady()) {
+    try {
+      const cb = await window.AlmiCloud.handleUrlCallback(window.location.href);
+      if (cb?.handled) {
+        recoveryRequested = Boolean(cb.recovery);
+        try {
+          const cleanUrl = window.location.origin + window.location.pathname + (window.location.search.includes('ut_mock=1') ? '?ut_mock=1' : '');
+          window.history.replaceState({}, document.title, cleanUrl);
+        } catch (_) {}
+      }
+    } catch (err) {
+      showToast({ type: 'error', title: 'Login Tertunda', message: err?.message || 'Tautan autentikasi tidak valid.' });
+    }
+  }
+
+  const existingSession = window.AlmiCloud ? window.AlmiCloud.getSession() : null;
+  if (recoveryRequested && existingSession) {
+    showAuthGate('recovery');
+  } else if (existingSession?.user?.id) {
+    await enterAuthenticatedApp(existingSession, { triggerColdStartLock: true });
+  } else {
+    showAuthGate('welcome');
+  }
+
+  // Re-sync & check App Lock when app returns to foreground
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      appBackgroundedAt = Date.now();
+    } else if (document.visibilityState === 'visible') {
+      if (state.user && hasAppLockEnabled() && appBackgroundedAt > 0 && Date.now() - appBackgroundedAt > 15000) {
+        openAppLockOverlay('unlock');
+      }
+      if (state.user) syncWithSupabase();
+    }
+  });
+
+  window.addEventListener('online', () => {
+    updateSyncIndicator();
+    if (state.user) syncWithSupabase({ force: true });
+  });
+
+  window.addEventListener('offline', () => {
+    updateSyncIndicator('offline');
+  });
+
+  // Periodic background sync every 30s when authenticated and online
+  setInterval(() => {
+    if (state.user && navigator.onLine) {
+      syncWithSupabase();
+    }
+  }, 30000);
 
   // Register service worker (skip inside Capacitor native wrapper)
   if ('serviceWorker' in navigator && !isNativeCapacitor()) {
-    navigator.serviceWorker.register('sw.js?v=19').catch((err) => {
+    navigator.serviceWorker.register('sw.js?v=21').catch((err) => {
       console.log('SW registration note:', err);
     });
   }
@@ -1130,11 +1690,24 @@ function renderAll() {
   renderSettingsView();
 }
 
+let activeViewUpdater = null;
+
+function navigateToTab(targetTab) {
+  state.currentTab = targetTab;
+  document.querySelectorAll('.bottom-nav .nav-item').forEach((b) => {
+    b.classList.toggle('active', b.getAttribute('data-tab') === targetTab);
+  });
+  if (typeof activeViewUpdater === 'function') {
+    activeViewUpdater();
+  }
+}
+
 // MARK: - Navigation
 function setupNavigation() {
   const navBtns = document.querySelectorAll('.bottom-nav .nav-item');
   const btnSecExpense = document.getElementById('btn-section-expense');
   const btnSecIncome = document.getElementById('btn-section-income');
+  const btnHeaderAccount = document.getElementById('btn-header-account');
   const appContainer = document.getElementById('app');
 
   function updateActiveView() {
@@ -1191,6 +1764,8 @@ function setupNavigation() {
     }
   }
 
+  activeViewUpdater = updateActiveView;
+
   function switchSection(section) {
     state.appSection = section; // 'expense' | 'income'
     updateActiveView();
@@ -1210,17 +1785,18 @@ function setupNavigation() {
     });
   }
 
+  if (btnHeaderAccount) {
+    btnHeaderAccount.addEventListener('click', () => {
+      triggerHaptic();
+      navigateToTab('tab-settings');
+    });
+  }
+
   navBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
       triggerHaptic();
       const targetTab = btn.getAttribute('data-tab');
-      state.currentTab = targetTab;
-
-      navBtns.forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-
-      // Update active view without resetting section!
-      updateActiveView();
+      navigateToTab(targetTab);
     });
   });
 }
@@ -1240,7 +1816,7 @@ function setupTodayTab() {
 
 function renderTodayView() {
   const now = new Date();
-  const days = ['MINGGU', 'SENIN', 'SELASA', 'RABU', 'KAMIS', 'JUMAT', 'SABTU'];
+  const days = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
   
   const heroDay = document.getElementById('hero-day-name');
@@ -1410,7 +1986,7 @@ function createExpenseRowElement(exp) {
   const isIncome = exp.type === 'income';
   const row = document.createElement('div');
   row.className = isIncome ? 'expense-row income-row' : 'expense-row';
-  const editedHtml = exp.updatedAt ? `<div class="expense-edited">Diedit: ${formatEditedTime(exp.updatedAt)}</div>` : '';
+  const editedHtml = exp.editedAt ? `<div class="expense-edited">Diedit: ${formatEditedTime(exp.editedAt)}</div>` : '';
   const amountPrefix = isIncome ? '+ ' : '';
   row.innerHTML = `
     <span class="expense-svg-icon">${getCategoryIcon(exp, 18)}</span>
@@ -2221,10 +2797,8 @@ function renderStatsTrendChart() {
 }
 
 // ==========================================================================
-// SECURITY & PASSWORD HELPERS
+// CRYPTO, AUTH GATE, APP LOCK & ACCOUNT MANAGEMENT (ALMI 2.0)
 // ==========================================================================
-const KEY_DELETE_PASSWORD_HASH = 'sn_delete_password_hash';
-
 async function sha256Hex(text) {
   const enc = new TextEncoder().encode(text);
   const buf = await crypto.subtle.digest('SHA-256', enc);
@@ -2233,36 +2807,31 @@ async function sha256Hex(text) {
     .join('');
 }
 
-function hasDeletePassword() {
-  return Boolean(localStorage.getItem(KEY_DELETE_PASSWORD_HASH));
-}
+const DIALOG_SVG_ICONS = {
+  warning: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>',
+  trash: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>',
+  edit: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>',
+  check: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>',
+  income: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg>',
+  logout: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>',
+  shield: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>'
+};
 
-function setDeletePasswordHash(hash) {
-  localStorage.setItem(KEY_DELETE_PASSWORD_HASH, hash);
-  updatePasswordRowVisibility();
-}
-
-async function verifyDeletePassword(plainText) {
-  const stored = localStorage.getItem(KEY_DELETE_PASSWORD_HASH);
-  if (!stored) return false;
-  const hash = await sha256Hex(plainText);
-  return stored === hash;
-}
-
-function updatePasswordRowVisibility() {
-  const row = document.getElementById('row-change-password');
-  const divider = document.getElementById('row-change-password-divider');
-  const hasPass = hasDeletePassword();
-  if (row) row.style.display = hasPass ? 'flex' : 'none';
-  if (divider) divider.style.display = hasPass ? 'block' : 'none';
+function resolveDialogIconKey(icon) {
+  if (DIALOG_SVG_ICONS[icon]) return icon;
+  if (icon === '🗑️') return 'trash';
+  if (icon === '✏️') return 'edit';
+  if (icon === '💚') return 'income';
+  if (icon === '📝') return 'check';
+  return 'warning';
 }
 
 // ==========================================================================
-// REUSABLE CONFIRMATION MODAL
+// REUSABLE CONFIRMATION MODAL (Vector Icons Only)
 // ==========================================================================
 let activeConfirmCallback = null;
 
-function showConfirmModal({ icon = '⚠️', title = 'Konfirmasi', message, confirmText = 'Lanjutkan', isDanger = false, isIncome = false, onConfirm }) {
+function showConfirmModal({ icon = 'warning', title = 'Konfirmasi', message, confirmText = 'Lanjutkan', isDanger = false, isIncome = false, isNeutral = false, onConfirm }) {
   const modal = document.getElementById('modal-confirm-dialog');
   if (!modal) {
     if (confirm(message)) {
@@ -2270,13 +2839,20 @@ function showConfirmModal({ icon = '⚠️', title = 'Konfirmasi', message, conf
     }
     return;
   }
-  document.getElementById('confirm-dialog-icon').textContent = icon;
+  const iconEl = document.getElementById('confirm-dialog-icon');
+  const key = resolveDialogIconKey(icon);
+  iconEl.innerHTML = DIALOG_SVG_ICONS[key] || DIALOG_SVG_ICONS.warning;
+  iconEl.classList.toggle('danger', Boolean(isDanger));
+  iconEl.classList.toggle('income', Boolean(isIncome && !isDanger));
+  iconEl.classList.toggle('neutral', Boolean(isNeutral && !isDanger && !isIncome));
+
   document.getElementById('confirm-dialog-title').textContent = title;
   document.getElementById('confirm-dialog-message').textContent = message;
   const proceedBtn = document.getElementById('btn-confirm-proceed');
   proceedBtn.textContent = confirmText;
   proceedBtn.classList.toggle('danger', Boolean(isDanger));
   proceedBtn.classList.toggle('income', Boolean(isIncome && !isDanger));
+  proceedBtn.classList.toggle('neutral', Boolean(isNeutral && !isDanger && !isIncome));
   activeConfirmCallback = onConfirm;
   modal.classList.add('open');
 }
@@ -2310,229 +2886,1270 @@ function setupConfirmModal() {
 }
 
 // ==========================================================================
-// AUTH MODAL FOR SENSITIVE ACTIONS
+// MANDATORY AUTH GATE (Progressive Disclosure)
 // ==========================================================================
-let currentAuthMode = 'verify'; // 'setup' | 'verify' | 'change'
-let onAuthSuccessCallback = null;
+let authEmailMode = 'login'; // 'login' | 'register' | 'forgot' | 'verify' | 'recovery'
+let pendingVerifyEmail = '';
 
-function openAuthModal(mode, onSuccess) {
-  currentAuthMode = mode;
-  onAuthSuccessCallback = onSuccess;
-  const modal = document.getElementById('modal-delete-password');
-  if (!modal) return;
-  const title = document.getElementById('auth-modal-title');
-  const desc = document.getElementById('auth-modal-desc');
-  const oldField = document.getElementById('auth-field-old');
-  const newField = document.getElementById('auth-field-new');
-  const confirmField = document.getElementById('auth-field-confirm');
-  const newLabel = document.getElementById('auth-new-label');
-  const errorMsg = document.getElementById('auth-error-msg');
-  const submitBtn = document.getElementById('btn-auth-submit');
+function showAuthGate(initialStage = 'welcome') {
+  state.user = null;
+  state.profile = null;
+  const appEl = document.getElementById('app');
+  const gateEl = document.getElementById('auth-gate-view');
+  const lockEl = document.getElementById('app-lock-overlay');
+  if (lockEl) lockEl.classList.add('hidden');
+  if (appEl) appEl.classList.add('hidden');
+  if (gateEl) gateEl.classList.remove('hidden');
 
-  document.getElementById('input-auth-old').value = '';
-  document.getElementById('input-auth-new').value = '';
-  document.getElementById('input-auth-confirm').value = '';
-  errorMsg.style.display = 'none';
-  errorMsg.textContent = '';
-
-  if (mode === 'setup') {
-    title.textContent = 'Buat Sandi Rahasia';
-    desc.textContent = 'Untuk melindungi data sensitif, tentukan sandi rahasia yang hanya kamu ketahui sebelum menghapus semua data.';
-    oldField.style.display = 'none';
-    newField.style.display = 'block';
-    confirmField.style.display = 'block';
-    newLabel.textContent = 'Sandi Rahasia Baru';
-    submitBtn.textContent = 'Simpan & Lanjut';
-    submitBtn.classList.remove('danger');
-  } else if (mode === 'verify') {
-    title.textContent = 'Autentikasi Sandi';
-    desc.textContent = 'Masukkan sandi rahasia untuk memverifikasi penghapusan seluruh riwayat transaksi.';
-    oldField.style.display = 'none';
-    newField.style.display = 'block';
-    confirmField.style.display = 'none';
-    newLabel.textContent = 'Sandi Rahasia';
-    submitBtn.textContent = 'Verifikasi';
-    submitBtn.classList.add('danger');
-  } else if (mode === 'change') {
-    title.textContent = 'Ubah Sandi Rahasia';
-    desc.textContent = 'Masukkan sandi lama dan tentukan sandi rahasia yang baru.';
-    oldField.style.display = 'block';
-    newField.style.display = 'block';
-    confirmField.style.display = 'block';
-    newLabel.textContent = 'Sandi Baru';
-    submitBtn.textContent = 'Simpan Sandi Baru';
-    submitBtn.classList.remove('danger');
+  const notice = document.getElementById('auth-config-notice');
+  if (notice) {
+    notice.style.display = (window.AlmiCloud && !window.AlmiCloud.isReady()) ? 'block' : 'none';
   }
 
-  modal.classList.add('open');
-  setTimeout(() => {
-    const focusTarget = mode === 'change' ? document.getElementById('input-auth-old') : document.getElementById('input-auth-new');
-    if (focusTarget) focusTarget.focus();
-  }, 100);
+  if (initialStage === 'welcome') {
+    setAuthStage('welcome');
+  } else {
+    setAuthStage('email', initialStage);
+  }
 }
 
-function setupAuthModal() {
-  const modal = document.getElementById('modal-delete-password');
-  if (!modal) return;
-  const closeBtn = document.getElementById('btn-close-auth-modal');
-  const submitBtn = document.getElementById('btn-auth-submit');
-  const errorMsg = document.getElementById('auth-error-msg');
+function setAuthStage(stage, subMode = 'login') {
+  const welcomeEl = document.getElementById('auth-stage-welcome');
+  const emailEl = document.getElementById('auth-stage-email');
+  if (!welcomeEl || !emailEl) return;
 
-  closeBtn.addEventListener('click', () => {
-    modal.classList.remove('open');
-  });
+  if (stage === 'welcome') {
+    welcomeEl.style.display = 'block';
+    emailEl.style.display = 'none';
+  } else {
+    welcomeEl.style.display = 'none';
+    emailEl.style.display = 'block';
+    setAuthEmailMode(subMode);
+  }
+}
 
-  submitBtn.addEventListener('click', async () => {
-    errorMsg.style.display = 'none';
-    const oldVal = document.getElementById('input-auth-old').value;
-    const newVal = document.getElementById('input-auth-new').value;
-    const confirmVal = document.getElementById('input-auth-confirm').value;
+function setAuthEmailMode(mode) {
+  authEmailMode = mode;
+  const tabsWrap = document.getElementById('auth-email-mode-tabs');
+  const tabLogin = document.getElementById('btn-auth-tab-login');
+  const tabReg = document.getElementById('btn-auth-tab-register');
+  const heading = document.getElementById('auth-form-heading');
+  const sub = document.getElementById('auth-form-sub');
+  const form = document.getElementById('auth-email-form');
+  const verifyPanel = document.getElementById('auth-verify-panel');
+  const nameWrap = document.getElementById('auth-field-name-wrap');
+  const emailInput = document.getElementById('auth-input-email');
+  const emailGroup = emailInput ? emailInput.closest('.auth-field-group') : null;
+  const passWrap = document.getElementById('auth-field-password-wrap');
+  const confirmWrap = document.getElementById('auth-field-confirm-wrap');
+  const submitBtn = document.getElementById('btn-auth-email-submit');
+  const forgotRow = document.getElementById('auth-forgot-row');
+  const errEl = document.getElementById('auth-gate-error');
+  const infoEl = document.getElementById('auth-gate-info');
 
-    if (currentAuthMode === 'setup') {
-      if (!newVal.trim()) {
-        errorMsg.textContent = 'Sandi tidak boleh kosong';
-        errorMsg.style.display = 'block';
-        return;
-      }
-      if (newVal !== confirmVal) {
-        errorMsg.textContent = 'Konfirmasi sandi tidak cocok';
-        errorMsg.style.display = 'block';
-        return;
-      }
-      const hash = await sha256Hex(newVal);
-      setDeletePasswordHash(hash);
-      modal.classList.remove('open');
-      if (typeof onAuthSuccessCallback === 'function') onAuthSuccessCallback();
-    } else if (currentAuthMode === 'verify') {
-      const isValid = await verifyDeletePassword(newVal);
-      if (isValid) {
-        modal.classList.remove('open');
-        if (typeof onAuthSuccessCallback === 'function') onAuthSuccessCallback();
+  if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+  if (infoEl) { infoEl.style.display = 'none'; infoEl.textContent = ''; }
+
+  const isLoginOrReg = mode === 'login' || mode === 'register';
+  if (tabsWrap) tabsWrap.style.display = isLoginOrReg ? 'grid' : 'none';
+  if (tabLogin) {
+    tabLogin.classList.toggle('active', mode === 'login');
+    tabLogin.setAttribute('aria-selected', mode === 'login' ? 'true' : 'false');
+  }
+  if (tabReg) {
+    tabReg.classList.toggle('active', mode === 'register');
+    tabReg.setAttribute('aria-selected', mode === 'register' ? 'true' : 'false');
+  }
+
+  if (mode === 'verify') {
+    if (form) form.style.display = 'none';
+    if (verifyPanel) verifyPanel.style.display = 'flex';
+    if (heading) heading.textContent = 'Cek kotak masukmu';
+    if (sub) sub.textContent = 'Verifikasi email dibutuhkan sebelum masuk.';
+    const verifyEmailEl = document.getElementById('auth-verify-email');
+    if (verifyEmailEl) verifyEmailEl.textContent = pendingVerifyEmail || emailInput?.value || '';
+    return;
+  }
+
+  if (form) form.style.display = 'flex';
+  if (verifyPanel) verifyPanel.style.display = 'none';
+
+  if (mode === 'login') {
+    if (heading) heading.textContent = 'Masuk ke akun Almi';
+    if (sub) sub.textContent = 'Gunakan email dan sandi akunmu.';
+    if (nameWrap) nameWrap.style.display = 'none';
+    if (emailGroup) emailGroup.style.display = 'flex';
+    if (passWrap) passWrap.style.display = 'flex';
+    const passInp = document.getElementById('auth-input-password');
+    if (passInp) passInp.placeholder = 'Masukkan sandi akunmu';
+    if (confirmWrap) confirmWrap.style.display = 'none';
+    if (forgotRow) forgotRow.style.display = 'flex';
+    if (submitBtn) submitBtn.textContent = 'Masuk';
+  } else if (mode === 'register') {
+    if (heading) heading.textContent = 'Buat akun Almi baru';
+    if (sub) sub.textContent = 'Catatan keuanganmu tersimpan privat dan tersinkron otomatis.';
+    if (nameWrap) nameWrap.style.display = 'flex';
+    if (emailGroup) emailGroup.style.display = 'flex';
+    if (passWrap) passWrap.style.display = 'flex';
+    const passInp = document.getElementById('auth-input-password');
+    if (passInp) passInp.placeholder = 'Minimal 8 karakter';
+    if (confirmWrap) confirmWrap.style.display = 'flex';
+    if (forgotRow) forgotRow.style.display = 'none';
+    if (submitBtn) submitBtn.textContent = 'Daftar Sekarang';
+  } else if (mode === 'forgot') {
+    if (heading) heading.textContent = 'Atur ulang sandi';
+    if (sub) sub.textContent = 'Kami akan mengirim tautan reset sandi ke email akunmu.';
+    if (nameWrap) nameWrap.style.display = 'none';
+    if (emailGroup) emailGroup.style.display = 'flex';
+    if (passWrap) passWrap.style.display = 'none';
+    if (confirmWrap) confirmWrap.style.display = 'none';
+    if (forgotRow) forgotRow.style.display = 'none';
+    if (submitBtn) submitBtn.textContent = 'Kirim Tautan Reset';
+  } else if (mode === 'recovery') {
+    if (heading) heading.textContent = 'Tentukan sandi baru';
+    if (sub) sub.textContent = 'Buat sandi baru minimal 8 karakter untuk akun Almi milikmu.';
+    if (nameWrap) nameWrap.style.display = 'none';
+    if (emailGroup) emailGroup.style.display = 'none';
+    if (passWrap) passWrap.style.display = 'flex';
+    const passInp = document.getElementById('auth-input-password');
+    if (passInp) passInp.placeholder = 'Minimal 8 karakter';
+    if (confirmWrap) confirmWrap.style.display = 'flex';
+    if (forgotRow) forgotRow.style.display = 'none';
+    if (submitBtn) submitBtn.textContent = 'Simpan Sandi Baru';
+  }
+}
+
+function showAuthGateMessage(kind, text) {
+  const errEl = document.getElementById('auth-gate-error');
+  const infoEl = document.getElementById('auth-gate-info');
+  if (errEl) errEl.style.display = 'none';
+  if (infoEl) infoEl.style.display = 'none';
+  const target = kind === 'error' ? errEl : infoEl;
+  if (target) {
+    target.textContent = text;
+    target.style.display = 'block';
+  }
+}
+
+function setupAuthGate() {
+  const btnGoogle = document.getElementById('btn-auth-google');
+  const btnOpenEmail = document.getElementById('btn-auth-open-email');
+  const btnBack = document.getElementById('btn-auth-back-welcome');
+  const btnTabLogin = document.getElementById('btn-auth-tab-login');
+  const btnTabReg = document.getElementById('btn-auth-tab-register');
+  const btnForgot = document.getElementById('btn-auth-forgot');
+  const btnSwitchReg = document.getElementById('btn-auth-switch-register');
+  const btnTogglePass = document.getElementById('btn-toggle-auth-pass');
+  const form = document.getElementById('auth-email-form');
+  const btnResend = document.getElementById('btn-auth-resend-verify');
+  const btnGotoLogin = document.getElementById('btn-auth-goto-login');
+
+  if (btnOpenEmail) {
+    btnOpenEmail.addEventListener('click', () => {
+      triggerHaptic();
+      setAuthStage('email', 'login');
+    });
+  }
+
+  if (btnBack) {
+    btnBack.addEventListener('click', () => {
+      triggerHaptic();
+      if (authEmailMode === 'forgot' || authEmailMode === 'verify') {
+        setAuthEmailMode('login');
       } else {
-        errorMsg.textContent = 'Sandi salah! Periksa kembali.';
-        errorMsg.style.display = 'block';
+        setAuthStage('welcome');
       }
-    } else if (currentAuthMode === 'change') {
-      const isOldValid = await verifyDeletePassword(oldVal);
-      if (!isOldValid) {
-        errorMsg.textContent = 'Sandi lama tidak sesuai';
-        errorMsg.style.display = 'block';
-        return;
+    });
+  }
+
+  if (btnTabLogin) {
+    btnTabLogin.addEventListener('click', () => {
+      triggerHaptic();
+      setAuthEmailMode('login');
+    });
+  }
+
+  if (btnTabReg) {
+    btnTabReg.addEventListener('click', () => {
+      triggerHaptic();
+      setAuthEmailMode('register');
+    });
+  }
+
+  if (btnForgot) {
+    btnForgot.addEventListener('click', () => {
+      triggerHaptic();
+      setAuthEmailMode('forgot');
+    });
+  }
+
+  if (btnSwitchReg) {
+    btnSwitchReg.addEventListener('click', () => {
+      triggerHaptic();
+      setAuthEmailMode('register');
+    });
+  }
+
+  if (btnTogglePass) {
+    btnTogglePass.addEventListener('click', () => {
+      const inp = document.getElementById('auth-input-password');
+      if (!inp) return;
+      inp.type = inp.type === 'password' ? 'text' : 'password';
+    });
+  }
+
+  if (btnGoogle) {
+    btnGoogle.addEventListener('click', async () => {
+      triggerHaptic();
+      btnGoogle.disabled = true;
+      try {
+        const res = await window.AlmiCloud.signInWithGoogle();
+        if (res?.session) {
+          await enterAuthenticatedApp(res.session);
+        }
+      } catch (err) {
+        showToast({ type: 'error', title: 'Login Google Gagal', message: err?.message || 'Silakan coba kembali.' });
+      } finally {
+        btnGoogle.disabled = false;
       }
-      if (!newVal.trim()) {
-        errorMsg.textContent = 'Sandi baru tidak boleh kosong';
-        errorMsg.style.display = 'block';
-        return;
+    });
+  }
+
+  if (btnResend) {
+    btnResend.addEventListener('click', async () => {
+      triggerHaptic();
+      btnResend.disabled = true;
+      try {
+        await window.AlmiCloud.resendConfirmation(pendingVerifyEmail);
+        showToast({ type: 'success', title: 'Email Terkirim', message: 'Cek kotak masuk atau folder spam.' });
+      } catch (err) {
+        showToast({ type: 'error', title: 'Gagal Mengirim', message: err?.message || 'Coba beberapa saat lagi.' });
+      } finally {
+        btnResend.disabled = false;
       }
-      if (newVal !== confirmVal) {
-        errorMsg.textContent = 'Konfirmasi sandi baru tidak cocok';
-        errorMsg.style.display = 'block';
-        return;
+    });
+  }
+
+  if (btnGotoLogin) {
+    btnGotoLogin.addEventListener('click', () => {
+      triggerHaptic();
+      setAuthEmailMode('login');
+    });
+  }
+
+  if (form) {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      triggerHaptic();
+      const submitBtn = document.getElementById('btn-auth-email-submit');
+      const nameVal = (document.getElementById('auth-input-name')?.value || '').trim();
+      const emailVal = (document.getElementById('auth-input-email')?.value || '').trim();
+      const passVal = document.getElementById('auth-input-password')?.value || '';
+      const confirmVal = document.getElementById('auth-input-confirm')?.value || '';
+
+      if (authEmailMode === 'login') {
+        if (!emailVal || !emailVal.includes('@')) return showAuthGateMessage('error', 'Masukkan alamat email yang valid.');
+        if (!passVal) return showAuthGateMessage('error', 'Masukkan sandi akunmu.');
+        submitBtn.disabled = true;
+        try {
+          const { session } = await window.AlmiCloud.signInWithPassword({ email: emailVal, password: passVal });
+          await enterAuthenticatedApp(session);
+        } catch (err) {
+          const msg = err?.message || 'Gagal masuk.';
+          const withHint = msg.includes('tidak cocok') ? `${msg} Pengguna baru? Ketuk "Buat Akun" di atas.` : msg;
+          showAuthGateMessage('error', withHint);
+        } finally {
+          submitBtn.disabled = false;
+        }
+      } else if (authEmailMode === 'register') {
+        if (!emailVal || !emailVal.includes('@')) return showAuthGateMessage('error', 'Masukkan alamat email yang valid.');
+        if (passVal.length < 8) return showAuthGateMessage('error', 'Sandi minimal 8 karakter.');
+        if (passVal !== confirmVal) return showAuthGateMessage('error', 'Konfirmasi sandi tidak cocok.');
+        submitBtn.disabled = true;
+        try {
+          const res = await window.AlmiCloud.signUp({ email: emailVal, password: passVal, displayName: nameVal });
+          if (res.needsEmailVerification) {
+            pendingVerifyEmail = emailVal;
+            setAuthEmailMode('verify');
+          } else if (res.session) {
+            await enterAuthenticatedApp(res.session);
+          }
+        } catch (err) {
+          showAuthGateMessage('error', err?.message || 'Gagal mendaftarkan akun.');
+        } finally {
+          submitBtn.disabled = false;
+        }
+      } else if (authEmailMode === 'forgot') {
+        if (!emailVal || !emailVal.includes('@')) return showAuthGateMessage('error', 'Masukkan alamat email akunmu.');
+        submitBtn.disabled = true;
+        try {
+          await window.AlmiCloud.sendPasswordReset(emailVal);
+          showAuthGateMessage('info', 'Tautan atur ulang sandi sudah dikirim ke emailmu.');
+        } catch (err) {
+          showAuthGateMessage('error', err?.message || 'Gagal mengirim tautan reset.');
+        } finally {
+          submitBtn.disabled = false;
+        }
+      } else if (authEmailMode === 'recovery') {
+        if (passVal.length < 8) return showAuthGateMessage('error', 'Sandi baru minimal 8 karakter.');
+        if (passVal !== confirmVal) return showAuthGateMessage('error', 'Konfirmasi sandi tidak cocok.');
+        submitBtn.disabled = true;
+        try {
+          await window.AlmiCloud.updatePassword(passVal);
+          showToast({ type: 'success', title: 'Sandi Diperbarui', message: 'Kamu kini masuk dengan sandi baru.' });
+          const sess = window.AlmiCloud.getSession();
+          if (sess) await enterAuthenticatedApp(sess);
+          else setAuthEmailMode('login');
+        } catch (err) {
+          showAuthGateMessage('error', err?.message || 'Gagal memperbarui sandi.');
+        } finally {
+          submitBtn.disabled = false;
+        }
       }
-      const newHash = await sha256Hex(newVal);
-      setDeletePasswordHash(newHash);
-      modal.classList.remove('open');
-      showToast({
-        type: 'success',
-        title: 'Sandi Diperbarui',
-        message: 'Sandi rahasia berhasil diubah'
-      });
+    });
+  }
+}
+
+async function enterAuthenticatedApp(session, { triggerColdStartLock = false } = {}) {
+  state.user = session.user;
+  state.profile = {
+    id: session.user.id,
+    email: session.user.email,
+    display_name: session.user.display_name || (session.user.email ? session.user.email.split('@')[0] : 'Pengguna'),
+    avatar_url: session.user.avatar_url || null,
+    auth_provider: session.user.provider || 'email',
+    is_admin: false
+  };
+
+  const gateEl = document.getElementById('auth-gate-view');
+  const appEl = document.getElementById('app');
+  if (gateEl) gateEl.classList.add('hidden');
+  if (appEl) appEl.classList.remove('hidden');
+
+  renderAccountIdentity();
+  navigateToTab(state.currentTab || 'tab-today');
+
+  if (triggerColdStartLock && hasAppLockEnabled()) {
+    openAppLockOverlay('unlock');
+  }
+
+  await loadDataForUser(session.user.id);
+}
+
+async function handleForcedRemoteLogout() {
+  if (window.AlmiCloud) window.AlmiCloud.saveSession(null);
+  await wipeAllLocalFinancialData({ clearAppLock: true });
+  showAuthGate('welcome');
+  showToast({
+    type: 'error',
+    title: 'Sesi Perangkat Dicabut',
+    message: 'Akses perangkat ini telah dikeluarkan dari perangkat lain. Silakan masuk kembali.'
+  });
+}
+
+function getProfileInitials(nameOrEmail) {
+  const clean = String(nameOrEmail || 'A').trim();
+  return (clean[0] || 'A').toUpperCase();
+}
+
+function renderAvatarElement(el, avatarUrl, displayName) {
+  if (!el) return;
+  if (avatarUrl) {
+    el.innerHTML = `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(displayName || 'Profil')}" class="avatar-img">`;
+  } else {
+    el.textContent = getProfileInitials(displayName);
+  }
+}
+
+function renderAccountIdentity() {
+  const p = state.profile || state.user;
+  const name = p?.display_name || (p?.email ? p.email.split('@')[0] : 'Pengguna');
+  const email = p?.email || '-';
+  const avatarUrl = p?.avatar_url || null;
+  const provider = p?.auth_provider || state.user?.provider || 'email';
+
+  renderAvatarElement(document.getElementById('header-avatar-visual'), avatarUrl, name);
+  renderAvatarElement(document.getElementById('settings-avatar-visual'), avatarUrl, name);
+
+  const nameEl = document.getElementById('settings-profile-name');
+  if (nameEl) nameEl.textContent = name;
+
+  const emailEl = document.getElementById('settings-profile-email');
+  if (emailEl) emailEl.textContent = email;
+
+  const badgeEl = document.getElementById('settings-provider-badge');
+  if (badgeEl) {
+    const provLabel = provider === 'google' ? 'Google' : 'Email';
+    const isMock = window.AlmiCloud && window.AlmiCloud.getMode() === 'mock';
+    badgeEl.textContent = isMock ? `${provLabel} · Uji Lokal` : provLabel;
+  }
+
+  // Hide Change Password for Google-only users
+  const pwRow = document.getElementById('row-change-password');
+  const pwDiv = document.getElementById('row-change-password-divider');
+  const canChangePw = provider !== 'google';
+  if (pwRow) pwRow.style.display = canChangePw ? 'flex' : 'none';
+  if (pwDiv) pwDiv.style.display = canChangePw ? 'block' : 'none';
+
+  // Admin stats entry — strictly visible only when profile.is_admin === true
+  const adminGroup = document.getElementById('settings-group-admin');
+  if (adminGroup) {
+    adminGroup.style.display = Boolean(state.profile?.is_admin) ? 'block' : 'none';
+  }
+
+  // App lock & devices subtitle
+  const lockStatusEl = document.getElementById('settings-applock-status');
+  if (lockStatusEl) {
+    lockStatusEl.textContent = hasAppLockEnabled() ? (isBioLockEnabled() ? 'PIN & Biometrik' : 'PIN Aktif') : 'Nonaktif';
+  }
+  const devCountEl = document.getElementById('settings-devices-count');
+  if (devCountEl) {
+    devCountEl.textContent = `${state.deviceSessionsCount || 1} aktif`;
+  }
+}
+
+// ==========================================================================
+// OPTIONAL APP LOCK (4-Digit PIN + Native Biometrics)
+// ==========================================================================
+let appLockMode = 'unlock';
+let appLockBuffer = '';
+let appLockTempFirstPin = '';
+let appLockOnSuccess = null;
+let nativeBioAvailable = false;
+
+function hasAppLockEnabled() {
+  try { return Boolean(localStorage.getItem(APPLOCK_PIN_KEY)); } catch (_) { return false; }
+}
+
+function isBioLockEnabled() {
+  try { return localStorage.getItem(APPLOCK_BIO_KEY) === '1'; } catch (_) { return false; }
+}
+
+function syncNativePrivacyShield() {
+  try {
+    if (isNativeCapacitor() && window.Capacitor?.Plugins?.AppLock?.setPrivacyShield) {
+      window.Capacitor.Plugins.AppLock.setPrivacyShield({ enabled: hasAppLockEnabled() }).catch(() => {});
     }
+  } catch (_) {}
+}
+
+function updateAppLockDots() {
+  const dots = document.querySelectorAll('#app-lock-dots .pin-dot');
+  dots.forEach((dot, idx) => {
+    dot.classList.toggle('filled', idx < appLockBuffer.length);
+  });
+}
+
+function openAppLockOverlay(mode, onSuccess = null) {
+  appLockMode = mode;
+  appLockBuffer = '';
+  appLockTempFirstPin = '';
+  appLockOnSuccess = onSuccess;
+
+  const overlay = document.getElementById('app-lock-overlay');
+  const titleEl = document.getElementById('app-lock-title');
+  const subEl = document.getElementById('app-lock-subtitle');
+  const errEl = document.getElementById('app-lock-error');
+  const cancelBtn = document.getElementById('btn-lock-cancel');
+  const bioBtn = document.getElementById('btn-pin-biometric');
+  if (!overlay) return;
+
+  if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+
+  if (mode === 'unlock') {
+    state.isAppLocked = true;
+    titleEl.textContent = 'Buka Kunci Almi';
+    subEl.textContent = 'Masukkan PIN 4 digit untuk melanjutkan.';
+    if (cancelBtn) cancelBtn.style.display = 'none';
+    if (bioBtn) bioBtn.style.visibility = (nativeBioAvailable && isBioLockEnabled()) ? 'visible' : 'hidden';
+  } else if (mode === 'setup-first') {
+    titleEl.textContent = 'Buat PIN 4 Digit';
+    subEl.textContent = 'Pilih 4 angka yang mudah kamu ingat.';
+    if (cancelBtn) cancelBtn.style.display = 'inline-block';
+    if (bioBtn) bioBtn.style.visibility = 'hidden';
+  } else if (mode === 'change-verify') {
+    titleEl.textContent = 'Verifikasi PIN Lama';
+    subEl.textContent = 'Masukkan PIN saat ini sebelum mengganti.';
+    if (cancelBtn) cancelBtn.style.display = 'inline-block';
+    if (bioBtn) bioBtn.style.visibility = 'hidden';
+  } else if (mode === 'disable-verify') {
+    titleEl.textContent = 'Nonaktifkan Kunci PIN';
+    subEl.textContent = 'Masukkan PIN saat ini untuk menonaktifkan.';
+    if (cancelBtn) cancelBtn.style.display = 'inline-block';
+    if (bioBtn) bioBtn.style.visibility = 'hidden';
+  }
+
+  updateAppLockDots();
+  overlay.classList.remove('hidden');
+
+  if (mode === 'unlock' && nativeBioAvailable && isBioLockEnabled()) {
+    setTimeout(() => tryBiometricUnlock(), 250);
+  }
+}
+
+function closeAppLockOverlay() {
+  const overlay = document.getElementById('app-lock-overlay');
+  if (overlay) overlay.classList.add('hidden');
+  state.isAppLocked = false;
+  appLockBuffer = '';
+  updateAppLockDots();
+}
+
+async function tryBiometricUnlock() {
+  if (!isNativeCapacitor() || !window.Capacitor?.Plugins?.Biometrics?.authenticate) return;
+  try {
+    const res = await window.Capacitor.Plugins.Biometrics.authenticate({ reason: 'Buka kunci jurnal keuangan Almi' });
+    if (res?.verified) {
+      closeAppLockOverlay();
+    }
+  } catch (_) {}
+}
+
+async function handleAppLockPinComplete(pin) {
+  const errEl = document.getElementById('app-lock-error');
+  const titleEl = document.getElementById('app-lock-title');
+  const subEl = document.getElementById('app-lock-subtitle');
+  const hash = await sha256Hex('almi_pin_v2:' + pin);
+  const stored = localStorage.getItem(APPLOCK_PIN_KEY);
+
+  if (appLockMode === 'unlock') {
+    if (stored && hash === stored) {
+      closeAppLockOverlay();
+    } else {
+      appLockBuffer = '';
+      updateAppLockDots();
+      if (errEl) { errEl.textContent = 'PIN tidak cocok. Coba lagi.'; errEl.style.display = 'block'; }
+    }
+    return;
+  }
+
+  if (appLockMode === 'setup-first' || appLockMode === 'change-new') {
+    appLockTempFirstPin = pin;
+    appLockMode = appLockMode === 'setup-first' ? 'setup-confirm' : 'change-confirm';
+    appLockBuffer = '';
+    updateAppLockDots();
+    if (titleEl) titleEl.textContent = 'Konfirmasi PIN';
+    if (subEl) subEl.textContent = 'Masukkan ulang 4 digit PIN yang sama.';
+    if (errEl) errEl.style.display = 'none';
+    return;
+  }
+
+  if (appLockMode === 'setup-confirm' || appLockMode === 'change-confirm') {
+    if (pin === appLockTempFirstPin) {
+      localStorage.setItem(APPLOCK_PIN_KEY, hash);
+      syncNativePrivacyShield();
+      closeAppLockOverlay();
+      renderAccountIdentity();
+      refreshAppLockSettingsModal();
+      showToast({ type: 'success', title: 'Kunci PIN Tersimpan', message: 'Almi kini dilindungi PIN 4 digit.' });
+      if (typeof appLockOnSuccess === 'function') appLockOnSuccess();
+    } else {
+      appLockBuffer = '';
+      updateAppLockDots();
+      if (errEl) { errEl.textContent = 'Konfirmasi PIN tidak cocok.'; errEl.style.display = 'block'; }
+    }
+    return;
+  }
+
+  if (appLockMode === 'change-verify') {
+    if (stored && hash === stored) {
+      appLockMode = 'change-new';
+      appLockBuffer = '';
+      updateAppLockDots();
+      if (titleEl) titleEl.textContent = 'PIN Baru';
+      if (subEl) subEl.textContent = 'Masukkan 4 digit PIN baru.';
+      if (errEl) errEl.style.display = 'none';
+    } else {
+      appLockBuffer = '';
+      updateAppLockDots();
+      if (errEl) { errEl.textContent = 'PIN lama tidak sesuai.'; errEl.style.display = 'block'; }
+    }
+    return;
+  }
+
+  if (appLockMode === 'disable-verify') {
+    if (stored && hash === stored) {
+      localStorage.removeItem(APPLOCK_PIN_KEY);
+      localStorage.removeItem(APPLOCK_BIO_KEY);
+      syncNativePrivacyShield();
+      closeAppLockOverlay();
+      renderAccountIdentity();
+      refreshAppLockSettingsModal();
+      showToast({ type: 'info', title: 'Kunci Aplikasi Nonaktif', message: 'Almi tidak lagi meminta PIN saat dibuka.' });
+    } else {
+      appLockBuffer = '';
+      updateAppLockDots();
+      if (errEl) { errEl.textContent = 'PIN tidak cocok.'; errEl.style.display = 'block'; }
+    }
+  }
+}
+
+function handleAppLockDigit(key) {
+  const errEl = document.getElementById('app-lock-error');
+  if (errEl) errEl.style.display = 'none';
+  if (key === 'back') {
+    appLockBuffer = appLockBuffer.slice(0, -1);
+    updateAppLockDots();
+    return;
+  }
+  if (/^\d$/.test(key) && appLockBuffer.length < 4) {
+    appLockBuffer += key;
+    updateAppLockDots();
+    if (appLockBuffer.length === 4) {
+      const completed = appLockBuffer;
+      setTimeout(() => handleAppLockPinComplete(completed), 110);
+    }
+  }
+}
+
+function refreshAppLockSettingsModal() {
+  const enabled = hasAppLockEnabled();
+  const togglePin = document.getElementById('toggle-applock-enabled');
+  const toggleBio = document.getElementById('toggle-applock-bio');
+  const bioRow = document.getElementById('applock-bio-row');
+  const bioDiv = document.getElementById('applock-bio-divider');
+  const btnChangePin = document.getElementById('btn-change-pin-code');
+
+  if (togglePin) {
+    togglePin.setAttribute('aria-checked', enabled ? 'true' : 'false');
+    togglePin.classList.toggle('is-on', enabled);
+  }
+  const bioOn = enabled && isBioLockEnabled();
+  if (toggleBio) {
+    toggleBio.setAttribute('aria-checked', bioOn ? 'true' : 'false');
+    toggleBio.classList.toggle('is-on', bioOn);
+  }
+  const showBio = enabled && nativeBioAvailable;
+  if (bioRow) bioRow.style.display = showBio ? 'flex' : 'none';
+  if (bioDiv) bioDiv.style.display = showBio ? 'block' : 'none';
+  if (btnChangePin) btnChangePin.style.display = enabled ? 'block' : 'none';
+}
+
+function setupAppLock() {
+  const keypad = document.getElementById('app-lock-keypad');
+  if (keypad) {
+    keypad.querySelectorAll('[data-pin]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        triggerHaptic();
+        handleAppLockDigit(btn.getAttribute('data-pin'));
+      });
+    });
+  }
+
+  const bioBtn = document.getElementById('btn-pin-biometric');
+  if (bioBtn) {
+    bioBtn.addEventListener('click', () => {
+      triggerHaptic();
+      tryBiometricUnlock();
+    });
+  }
+
+  const cancelBtn = document.getElementById('btn-lock-cancel');
+  if (cancelBtn) {
+    cancelBtn.addEventListener('click', () => {
+      closeAppLockOverlay();
+      refreshAppLockSettingsModal();
+    });
+  }
+
+  // Keyboard support for PIN overlay
+  document.addEventListener('keydown', (e) => {
+    const overlay = document.getElementById('app-lock-overlay');
+    if (!overlay || overlay.classList.contains('hidden')) return;
+    if (/^\d$/.test(e.key)) handleAppLockDigit(e.key);
+    else if (e.key === 'Backspace') handleAppLockDigit('back');
   });
 
-  modal.addEventListener('click', (e) => {
-    if (e.target === modal) modal.classList.remove('open');
+  // Check native biometrics capability
+  if (isNativeCapacitor() && window.Capacitor?.Plugins?.Biometrics?.isAvailable) {
+    window.Capacitor.Plugins.Biometrics.isAvailable()
+      .then((res) => {
+        nativeBioAvailable = Boolean(res?.available);
+        refreshAppLockSettingsModal();
+      })
+      .catch(() => { nativeBioAvailable = false; });
+  }
+}
+
+// ==========================================================================
+// ACCOUNT MODALS (Danger Verify, Change PW, Edit Profile, Devices, Admin)
+// ==========================================================================
+let dangerVerifyCallback = null;
+
+function openAccountDangerConfirm({ title, description, confirmLabel = 'Lanjutkan', onVerified }) {
+  const modal = document.getElementById('modal-account-danger-confirm');
+  if (!modal) return;
+  const provider = state.profile?.auth_provider || state.user?.provider || 'email';
+  const isGoogle = provider === 'google';
+
+  document.getElementById('danger-confirm-title').textContent = title;
+  document.getElementById('danger-confirm-desc').textContent = description;
+  const labelEl = document.getElementById('danger-confirm-label');
+  const inputEl = document.getElementById('input-danger-verify');
+  const errEl = document.getElementById('danger-confirm-error');
+  const submitBtn = document.getElementById('btn-danger-confirm-submit');
+
+  if (isGoogle) {
+    labelEl.textContent = 'Ketik HAPUS untuk konfirmasi';
+    inputEl.type = 'text';
+    inputEl.placeholder = 'HAPUS';
+    inputEl.autocomplete = 'off';
+  } else {
+    labelEl.textContent = 'Sandi akun Almi';
+    inputEl.type = 'password';
+    inputEl.placeholder = 'Masukkan sandi akun...';
+    inputEl.autocomplete = 'current-password';
+  }
+  inputEl.value = '';
+  errEl.style.display = 'none';
+  errEl.textContent = '';
+  submitBtn.textContent = confirmLabel;
+  dangerVerifyCallback = onVerified;
+
+  modal.classList.add('open');
+  setTimeout(() => inputEl.focus(), 100);
+}
+
+async function openDeviceSessionsModal() {
+  const modal = document.getElementById('modal-device-sessions');
+  const listEl = document.getElementById('device-sessions-list');
+  if (!modal || !listEl) return;
+
+  listEl.innerHTML = '<div class="device-empty-note">Memuat daftar perangkat...</div>';
+  modal.classList.add('open');
+
+  try {
+    const sessions = await window.AlmiCloud.listDeviceSessions();
+    const myDev = window.AlmiCloud.getDeviceInfo();
+    state.deviceSessionsCount = Math.max(1, sessions.length);
+    renderAccountIdentity();
+
+    if (!sessions || sessions.length === 0) {
+      listEl.innerHTML = '<div class="device-empty-note">Hanya perangkat ini yang aktif.</div>';
+      return;
+    }
+
+    listEl.innerHTML = '';
+    sessions.forEach((s) => {
+      const isCurrent = s.device_id === myDev.device_id;
+      const row = document.createElement('div');
+      row.className = 'device-session-row';
+      const lastSeen = s.last_active_at ? formatEditedTime(s.last_active_at) : 'Baru saja';
+      row.innerHTML = `
+        <div class="device-session-info">
+          <div class="device-session-name">${escapeHtml(s.device_name || 'Perangkat')}</div>
+          <div class="device-session-meta">Aktif ${escapeHtml(lastSeen)}</div>
+        </div>
+        ${isCurrent ? '<span class="device-current-pill">Perangkat ini</span>' : '<button type="button" class="device-revoke-btn">Cabut</button>'}
+      `;
+      if (!isCurrent) {
+        row.querySelector('.device-revoke-btn').addEventListener('click', async () => {
+          triggerHaptic();
+          try {
+            await window.AlmiCloud.revokeDeviceSession(s.id || s.device_id);
+            showToast({ type: 'info', title: 'Perangkat Dicabut', message: `${s.device_name || 'Perangkat'} akan otomatis keluar.` });
+            openDeviceSessionsModal();
+          } catch (err) {
+            showToast({ type: 'error', title: 'Gagal Mencabut', message: err?.message || 'Coba lagi.' });
+          }
+        });
+      }
+      listEl.appendChild(row);
+    });
+  } catch (err) {
+    listEl.innerHTML = `<div class="device-empty-note">${escapeHtml(err?.message || 'Gagal memuat perangkat.')}</div>`;
+  }
+}
+
+async function openAdminStatsModal() {
+  const modal = document.getElementById('modal-admin-stats');
+  if (!modal) return;
+  modal.classList.add('open');
+  await refreshAdminStatsView();
+}
+
+async function refreshAdminStatsView() {
+  const totalEl = document.getElementById('admin-stat-total');
+  const verifiedEl = document.getElementById('admin-stat-verified');
+  const activeEl = document.getElementById('admin-stat-active');
+  const chartEl = document.getElementById('admin-daily-chart');
+  const platEl = document.getElementById('admin-platform-list');
+  if (!chartEl || !platEl) return;
+
+  chartEl.innerHTML = '<div class="device-empty-note">Memuat statistik agregat...</div>';
+  try {
+    const stats = await window.AlmiCloud.getAdminStats();
+    if (totalEl) totalEl.textContent = String(stats.total_users ?? 0);
+    if (verifiedEl) verifiedEl.textContent = String(stats.verified_users ?? 0);
+    if (activeEl) activeEl.textContent = String(stats.active_7d ?? 0);
+
+    const days = Array.isArray(stats.daily_signups) ? stats.daily_signups : [];
+    const maxVal = Math.max(1, ...days.map((d) => Number(d.count) || 0));
+    chartEl.innerHTML = '';
+    days.forEach((d) => {
+      const cnt = Number(d.count) || 0;
+      const pct = Math.max(4, Math.round((cnt / maxVal) * 84));
+      const label = String(d.date || '').slice(8, 10);
+      const col = document.createElement('div');
+      col.className = 'admin-bar-col';
+      col.innerHTML = `
+        <span class="admin-bar-lbl num">${cnt > 0 ? cnt : ''}</span>
+        <div class="admin-bar-fill" style="height:${pct}%"></div>
+        <span class="admin-bar-lbl num">${escapeHtml(label)}</span>
+      `;
+      chartEl.appendChild(col);
+    });
+
+    const pb = stats.platform_breakdown || {};
+    const platforms = [
+      { key: 'ios', label: 'iOS (.ipa)' },
+      { key: 'android', label: 'Android' },
+      { key: 'web', label: 'Web PWA' }
+    ];
+    platEl.innerHTML = '';
+    platforms.forEach((p) => {
+      const val = Number(pb[p.key]) || 0;
+      const row = document.createElement('div');
+      row.className = 'admin-platform-row';
+      row.innerHTML = `
+        <span>${p.label}</span>
+        <strong class="num">${val} perangkat</strong>
+      `;
+      platEl.appendChild(row);
+    });
+  } catch (err) {
+    chartEl.innerHTML = `<div class="device-empty-note">${escapeHtml(err?.message || 'Gagal memuat statistik.')}</div>`;
+  }
+}
+
+function setupAccountModals() {
+  // 1. Account Danger Confirm Modal
+  const dangerModal = document.getElementById('modal-account-danger-confirm');
+  if (dangerModal) {
+    document.getElementById('btn-close-danger-confirm')?.addEventListener('click', () => {
+      dangerModal.classList.remove('open');
+      dangerVerifyCallback = null;
+    });
+    dangerModal.addEventListener('click', (e) => {
+      if (e.target === dangerModal) {
+        dangerModal.classList.remove('open');
+        dangerVerifyCallback = null;
+      }
+    });
+    document.getElementById('btn-danger-confirm-submit')?.addEventListener('click', async () => {
+      const btn = document.getElementById('btn-danger-confirm-submit');
+      const inputEl = document.getElementById('input-danger-verify');
+      const errEl = document.getElementById('danger-confirm-error');
+      const provider = state.profile?.auth_provider || state.user?.provider || 'email';
+      const val = inputEl.value;
+      errEl.style.display = 'none';
+
+      if (provider === 'google') {
+        if (val.trim().toUpperCase() !== 'HAPUS') {
+          errEl.textContent = 'Ketik tepat kata HAPUS untuk melanjutkan.';
+          errEl.style.display = 'block';
+          return;
+        }
+      } else {
+        if (!val) {
+          errEl.textContent = 'Masukkan sandi akunmu terlebih dahulu.';
+          errEl.style.display = 'block';
+          return;
+        }
+        btn.disabled = true;
+        try {
+          const ok = await window.AlmiCloud.verifyPassword(val);
+          if (!ok) {
+            errEl.textContent = 'Sandi akun tidak cocok.';
+            errEl.style.display = 'block';
+            btn.disabled = false;
+            return;
+          }
+        } catch (err) {
+          errEl.textContent = err?.message || 'Gagal memverifikasi sandi.';
+          errEl.style.display = 'block';
+          btn.disabled = false;
+          return;
+        }
+        btn.disabled = false;
+      }
+
+      dangerModal.classList.remove('open');
+      if (typeof dangerVerifyCallback === 'function') {
+        const cb = dangerVerifyCallback;
+        dangerVerifyCallback = null;
+        await cb();
+      }
+    });
+  }
+
+  // 2. Change Account Password Modal
+  const pwModal = document.getElementById('modal-change-password');
+  if (pwModal) {
+    document.getElementById('btn-close-change-pw')?.addEventListener('click', () => pwModal.classList.remove('open'));
+    pwModal.addEventListener('click', (e) => { if (e.target === pwModal) pwModal.classList.remove('open'); });
+    document.getElementById('btn-submit-change-pw')?.addEventListener('click', async () => {
+      const curr = document.getElementById('input-pw-current').value;
+      const next = document.getElementById('input-pw-new').value;
+      const conf = document.getElementById('input-pw-confirm').value;
+      const errEl = document.getElementById('change-pw-error');
+      const btn = document.getElementById('btn-submit-change-pw');
+      errEl.style.display = 'none';
+
+      if (!curr) { errEl.textContent = 'Masukkan sandi saat ini.'; errEl.style.display = 'block'; return; }
+      if (next.length < 8) { errEl.textContent = 'Sandi baru minimal 8 karakter.'; errEl.style.display = 'block'; return; }
+      if (next !== conf) { errEl.textContent = 'Konfirmasi sandi baru tidak cocok.'; errEl.style.display = 'block'; return; }
+
+      btn.disabled = true;
+      try {
+        const ok = await window.AlmiCloud.verifyPassword(curr);
+        if (!ok) {
+          errEl.textContent = 'Sandi saat ini tidak sesuai.';
+          errEl.style.display = 'block';
+          return;
+        }
+        await window.AlmiCloud.updatePassword(next);
+        pwModal.classList.remove('open');
+        showToast({ type: 'success', title: 'Sandi Diperbarui', message: 'Sandi akun Almi berhasil diganti.' });
+      } catch (err) {
+        errEl.textContent = err?.message || 'Gagal memperbarui sandi.';
+        errEl.style.display = 'block';
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+
+  // 3. Edit Display Name Modal
+  const editProfModal = document.getElementById('modal-edit-profile');
+  if (editProfModal) {
+    document.getElementById('btn-close-edit-profile')?.addEventListener('click', () => editProfModal.classList.remove('open'));
+    editProfModal.addEventListener('click', (e) => { if (e.target === editProfModal) editProfModal.classList.remove('open'); });
+    document.getElementById('btn-save-profile-name')?.addEventListener('click', async () => {
+      const inp = document.getElementById('input-edit-display-name');
+      const val = (inp?.value || '').trim();
+      if (!val) return;
+      const btn = document.getElementById('btn-save-profile-name');
+      btn.disabled = true;
+      try {
+        const updated = await window.AlmiCloud.updateProfile({ displayName: val });
+        state.profile = { ...(state.profile || {}), ...updated, display_name: val };
+        if (state.user) state.user.display_name = val;
+        renderAccountIdentity();
+        editProfModal.classList.remove('open');
+        showToast({ type: 'success', title: 'Profil Diperbarui', message: `Nama tampilan diubah menjadi ${val}` });
+      } catch (err) {
+        showToast({ type: 'error', title: 'Gagal Menyimpan', message: err?.message || 'Coba lagi.' });
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+
+  // 4. App Lock Settings Modal
+  const lockModal = document.getElementById('modal-applock-settings');
+  if (lockModal) {
+    document.getElementById('btn-close-applock-settings')?.addEventListener('click', () => lockModal.classList.remove('open'));
+    lockModal.addEventListener('click', (e) => { if (e.target === lockModal) lockModal.classList.remove('open'); });
+
+    document.getElementById('toggle-applock-enabled')?.addEventListener('click', () => {
+      triggerHaptic();
+      if (hasAppLockEnabled()) {
+        openAppLockOverlay('disable-verify');
+      } else {
+        openAppLockOverlay('setup-first');
+      }
+    });
+
+    document.getElementById('toggle-applock-bio')?.addEventListener('click', () => {
+      triggerHaptic();
+      const nextBio = !isBioLockEnabled();
+      localStorage.setItem(APPLOCK_BIO_KEY, nextBio ? '1' : '0');
+      refreshAppLockSettingsModal();
+      renderAccountIdentity();
+    });
+
+    document.getElementById('btn-change-pin-code')?.addEventListener('click', () => {
+      triggerHaptic();
+      openAppLockOverlay('change-verify');
+    });
+  }
+
+  // 5. Active Device Sessions Modal
+  const devModal = document.getElementById('modal-device-sessions');
+  if (devModal) {
+    document.getElementById('btn-close-devices')?.addEventListener('click', () => devModal.classList.remove('open'));
+    devModal.addEventListener('click', (e) => { if (e.target === devModal) devModal.classList.remove('open'); });
+    document.getElementById('btn-revoke-other-devices')?.addEventListener('click', () => {
+      triggerHaptic();
+      showConfirmModal({
+        icon: 'shield',
+        title: 'Keluar dari Perangkat Lain?',
+        message: 'Semua sesi Almi di perangkat lain akan dicabut dan diminta masuk kembali.',
+        confirmText: 'Cabut Semua',
+        isDanger: true,
+        onConfirm: async () => {
+          try {
+            await window.AlmiCloud.revokeAllOtherDevices();
+            showToast({ type: 'success', title: 'Perangkat Lain Dicabut', message: 'Hanya perangkat ini yang tetap masuk.' });
+            openDeviceSessionsModal();
+          } catch (err) {
+            showToast({ type: 'error', title: 'Gagal', message: err?.message || 'Coba lagi.' });
+          }
+        }
+      });
+    });
+  }
+
+  // 6. Admin Stats Modal
+  const adminModal = document.getElementById('modal-admin-stats');
+  if (adminModal) {
+    document.getElementById('btn-close-admin-stats')?.addEventListener('click', () => adminModal.classList.remove('open'));
+    adminModal.addEventListener('click', (e) => { if (e.target === adminModal) adminModal.classList.remove('open'); });
+    document.getElementById('btn-refresh-admin-stats')?.addEventListener('click', () => {
+      triggerHaptic();
+      refreshAdminStatsView();
+    });
+  }
+}
+
+const LEGAL_FALLBACK_SUMMARIES = {
+  privacy: `<h1>Kebijakan Privasi Almi</h1><p class="updated">Diperbarui: 12 Desember 2026</p><p>Almi menyimpan catatan keuanganmu secara terisolasi di Supabase dengan perlindungan Row Level Security (RLS) sehingga hanya akun milikmu yang dapat mengakses datamu.</p><ul><li>Tidak ada iklan, pelacak pihak ketiga, ataupun layar admin yang membaca isi catatan keuangan pengguna.</li><li>Data lokal perangkat dibersihkan otomatis saat kamu keluar dari akun.</li><li>Kamu dapat mengekspor JSON atau menghapus akun permanen kapan saja lewat Pengaturan.</li></ul>`,
+  terms: `<h1>Syarat Layanan Almi</h1><p class="updated">Diperbarui: 12 Desember 2026</p><p>Almi adalah jurnal pencatatan pemasukan, pengeluaran, dan anggaran pribadi secara mandiri (bukan layanan perbankan atau penasihat pajak/investasi).</p><ul><li>Jaga kerahasiaan sandi akun serta kode PIN 4 digit di perangkatmu.</li><li>Bila perangkat tertinggal dalam keadaan masuk, cabut sesinya lewat Pengaturan &rarr; Perangkat yang Sedang Login.</li><li>Kamu bebas menghapus akun dan seluruh data kapan saja.</li></ul>`
+};
+
+async function openLegalDocModal(docType) {
+  const modal = document.getElementById('modal-legal-doc');
+  const titleEl = document.getElementById('legal-doc-title');
+  const bodyEl = document.getElementById('legal-doc-body');
+  const extEl = document.getElementById('legal-doc-ext-link');
+  if (!modal || !bodyEl) return;
+
+  const isPrivacy = docType === 'privacy';
+  const fileHref = isPrivacy ? './privacy.html' : './terms.html';
+  if (titleEl) titleEl.textContent = isPrivacy ? 'Kebijakan Privasi' : 'Syarat Layanan';
+  if (extEl) extEl.setAttribute('href', fileHref);
+  bodyEl.innerHTML = '<div class="device-empty-note">Memuat dokumen...</div>';
+  modal.classList.add('open');
+
+  try {
+    const resp = await fetch(fileHref, { cache: 'no-cache' });
+    if (resp.ok) {
+      const html = await resp.text();
+      const parsed = new DOMParser().parseFromString(html, 'text/html');
+      const card = parsed.querySelector('article.card');
+      if (card) {
+        bodyEl.innerHTML = card.innerHTML;
+        return;
+      }
+    }
+  } catch (_) {}
+  bodyEl.innerHTML = LEGAL_FALLBACK_SUMMARIES[isPrivacy ? 'privacy' : 'terms'];
+}
+
+function setupLegalDocModal() {
+  const modal = document.getElementById('modal-legal-doc');
+  if (modal) {
+    document.getElementById('btn-close-legal-doc')?.addEventListener('click', () => modal.classList.remove('open'));
+    modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('open'); });
+  }
+  document.addEventListener('click', (e) => {
+    const link = e.target.closest('a.legal-doc-trigger');
+    if (!link) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    triggerHaptic();
+    openLegalDocModal(link.getAttribute('data-legal-doc') === 'privacy' ? 'privacy' : 'terms');
   });
 }
 
 // ==========================================================================
-// TAB 4: SETTINGS VIEW
+// TAB 4: SETTINGS VIEW (Grouped Inset List)
 // ==========================================================================
 function setupSettingsTab() {
-  document.getElementById('btn-open-cat-manager').addEventListener('click', () => {
+  // Avatar Upload
+  const avatarInput = document.getElementById('avatar-file-input');
+  document.getElementById('btn-upload-avatar')?.addEventListener('click', () => {
+    triggerHaptic();
+    if (avatarInput) avatarInput.click();
+  });
+  if (avatarInput) {
+    avatarInput.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      e.target.value = '';
+      try {
+        showToast({ type: 'info', title: 'Mengunggah Foto', message: 'Memproses foto profil...' });
+        const updated = await window.AlmiCloud.uploadAvatar(file);
+        state.profile = { ...(state.profile || {}), ...updated };
+        if (state.user && updated?.avatar_url) state.user.avatar_url = updated.avatar_url;
+        renderAccountIdentity();
+        showToast({ type: 'success', title: 'Foto Profil Diperbarui', message: 'Foto profil baru sudah aktif.' });
+      } catch (err) {
+        showToast({ type: 'error', title: 'Gagal Mengunggah', message: err?.message || 'Pilih gambar JPG/PNG lain.' });
+      }
+    });
+  }
+
+  // Edit Display Name
+  document.getElementById('btn-edit-profile-name')?.addEventListener('click', () => {
+    triggerHaptic();
+    const inp = document.getElementById('input-edit-display-name');
+    if (inp) inp.value = state.profile?.display_name || state.user?.display_name || '';
+    document.getElementById('modal-edit-profile')?.classList.add('open');
+  });
+
+  // Manual Sync Now
+  document.getElementById('btn-sync-now')?.addEventListener('click', () => {
+    triggerHaptic();
+    syncWithSupabase({ force: true, showFeedback: true });
+  });
+
+  // Category Manager & Budget Manager
+  document.getElementById('btn-open-cat-manager')?.addEventListener('click', () => {
     triggerHaptic();
     openCategoryManager();
   });
 
-  // Export JSON Backup
-  document.getElementById('btn-export-backup').addEventListener('click', () => {
+  document.getElementById('btn-settings-open-budget')?.addEventListener('click', () => {
+    triggerHaptic();
+    openBudgetManager();
+  });
+
+  // Theme Selector
+  document.getElementById('select-theme-mode')?.addEventListener('change', (e) => {
+    triggerHaptic();
+    applyThemeMode(e.target.value, true);
+  });
+
+  // App Lock Settings
+  document.getElementById('btn-open-applock-settings')?.addEventListener('click', () => {
+    triggerHaptic();
+    refreshAppLockSettingsModal();
+    document.getElementById('modal-applock-settings')?.classList.add('open');
+  });
+
+  // Active Device Sessions
+  document.getElementById('btn-open-devices')?.addEventListener('click', () => {
+    triggerHaptic();
+    openDeviceSessionsModal();
+  });
+
+  // Change Account Password
+  document.getElementById('row-change-password')?.addEventListener('click', () => {
+    triggerHaptic();
+    ['input-pw-current', 'input-pw-new', 'input-pw-confirm'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+    const errEl = document.getElementById('change-pw-error');
+    if (errEl) errEl.style.display = 'none';
+    document.getElementById('modal-change-password')?.classList.add('open');
+  });
+
+  // Admin Stats (if is_admin === true)
+  document.getElementById('btn-open-admin-stats')?.addEventListener('click', () => {
+    triggerHaptic();
+    openAdminStatsModal();
+  });
+
+  // Export & Import JSON Backup
+  document.getElementById('btn-export-backup')?.addEventListener('click', () => {
     triggerHaptic();
     exportBackupJSON();
   });
 
-  // Import JSON Backup
   const importInput = document.getElementById('import-json-input');
-  document.getElementById('btn-import-backup').addEventListener('click', () => {
+  document.getElementById('btn-import-backup')?.addEventListener('click', () => {
     triggerHaptic();
-    importInput.click();
+    if (importInput) importInput.click();
   });
-
-  importInput.addEventListener('change', (e) => {
-    if (e.target.files && e.target.files[0]) {
-      importBackupJSON(e.target.files[0]);
-      e.target.value = '';
-    }
-  });
-
-  // Ubah Sandi Rahasia
-  const changePassRow = document.getElementById('row-change-password');
-  if (changePassRow) {
-    changePassRow.addEventListener('click', () => {
-      triggerHaptic();
-      openAuthModal('change');
+  if (importInput) {
+    importInput.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files[0]) {
+        importBackupJSON(e.target.files[0]);
+        e.target.value = '';
+      }
     });
   }
 
-  // Bersihkan Semua Data dengan Proteksi Sandi
-  document.getElementById('btn-reset-data').addEventListener('click', () => {
+  // Logout (Wipes Local Data + Offline Dirty Guard)
+  document.getElementById('btn-logout-account')?.addEventListener('click', () => {
     triggerHaptic();
-    if (!hasDeletePassword()) {
-      openAuthModal('setup', () => {
-        showConfirmModal({
-          icon: '⚠️',
-          title: 'Hapus Semua Data?',
-          message: 'Sandi tersimpan. Apakah kamu yakin ingin menghapus SELURUH catatan transaksi secara permanen?',
-          confirmText: 'Hapus Permanen',
-          isDanger: true,
-          onConfirm: () => {
-            state.expenses = [];
-            saveData();
-            renderAll();
-            showToast({
-              type: 'danger',
-              title: 'Data Dibersihkan',
-              message: 'Semua riwayat transaksi telah dihapus'
-            });
-          }
-        });
-      });
-    } else {
-      openAuthModal('verify', () => {
-        showConfirmModal({
-          icon: '⚠️',
-          title: 'Hapus Semua Data?',
-          message: 'Sandi terverifikasi. Apakah kamu yakin ingin menghapus SELURUH catatan transaksi secara permanen?',
-          confirmText: 'Hapus Permanen',
-          isDanger: true,
-          onConfirm: () => {
-            state.expenses = [];
-            saveData();
-            renderAll();
-            showToast({
-              type: 'danger',
-              title: 'Data Dibersihkan',
-              message: 'Semua riwayat transaksi telah dihapus'
-            });
-          }
-        });
-      });
-    }
+    const dirtyCount = getDirtyCount();
+    const hasUnsynced = dirtyCount > 0;
+    showConfirmModal({
+      icon: 'logout',
+      title: hasUnsynced ? 'Ada Catatan Belum Tersinkron' : 'Keluar dari Akun?',
+      message: hasUnsynced
+        ? `Masih ada ${dirtyCount} perubahan offline yang belum tersinkron ke cloud. Jika keluar sekarang, data lokal di perangkat ini akan dibersihkan dan perubahan yang belum tersinkron bisa hilang.`
+        : 'Seluruh salinan data lokal di perangkat ini akan dibersihkan demi privasi. Data di akun cloud tetap aman saat kamu masuk lagi.',
+      confirmText: hasUnsynced ? 'Tetap Keluar' : 'Keluar',
+      isDanger: hasUnsynced,
+      isNeutral: !hasUnsynced,
+      onConfirm: async () => {
+        try {
+          await window.AlmiCloud.signOut('local');
+        } catch (_) {}
+        await wipeAllLocalFinancialData({ clearAppLock: true });
+        showAuthGate('welcome');
+        showToast({ type: 'info', title: 'Berhasil Keluar', message: 'Data lokal di perangkat telah dibersihkan.' });
+      }
+    });
+  });
+
+  // Bersihkan Semua Transaksi (Verified via Account Password / Type HAPUS)
+  document.getElementById('btn-reset-data')?.addEventListener('click', () => {
+    triggerHaptic();
+    openAccountDangerConfirm({
+      title: 'Bersihkan Semua Transaksi',
+      description: 'Seluruh catatan pengeluaran dan pemasukan di akunmu akan dihapus permanen dari perangkat dan cloud. Akun dan kategori tetap tersimpan.',
+      confirmLabel: 'Hapus Semua Transaksi',
+      onVerified: async () => {
+        const snapshot = [...state.expenses];
+        snapshot.forEach((exp) => recordTombstone('expenses', exp));
+        state.expenses = [];
+        persistLocalStateOnly();
+        renderAll();
+        try {
+          await window.AlmiCloud.softDeleteAllExpenses();
+          state.tombstones.expenses = [];
+          persistLocalStateOnly();
+        } catch (_) {
+          scheduleDeltaSync(300);
+        }
+        updateSyncIndicator();
+        showToast({ type: 'danger', title: 'Transaksi Dibersihkan', message: 'Seluruh riwayat transaksi telah dihapus.' });
+      }
+    });
+  });
+
+  // Hapus Akun Permanen (Verified via Account Password / Type HAPUS)
+  document.getElementById('btn-delete-account')?.addEventListener('click', () => {
+    triggerHaptic();
+    openAccountDangerConfirm({
+      title: 'Hapus Akun Permanen',
+      description: 'Tindakan ini tidak dapat dibatalkan. Akun Almi, foto profil, kategori, anggaran, dan seluruh catatan transaksimu akan dihapus permanen.',
+      confirmLabel: 'Hapus Akun Selamanya',
+      onVerified: async () => {
+        try {
+          await window.AlmiCloud.deleteMyAccount();
+          await wipeAllLocalFinancialData({ clearAppLock: true });
+          showAuthGate('welcome');
+          showToast({ type: 'danger', title: 'Akun Dihapus Permanen', message: 'Seluruh data akunmu telah dihapus.' });
+        } catch (err) {
+          showToast({ type: 'error', title: 'Gagal Menghapus Akun', message: err?.message || 'Periksa koneksi internet dan coba lagi.' });
+        }
+      }
+    });
   });
 }
 
 function renderSettingsView() {
-  document.getElementById('settings-total-records').textContent = `${state.expenses.length} transaksi`;
-  updatePasswordRowVisibility();
+  const countEl = document.getElementById('settings-total-records');
+  if (countEl) countEl.textContent = `${state.expenses.length} transaksi`;
+  renderAccountIdentity();
+  updateSyncIndicator();
 }
 
 // ==========================================================================
@@ -2751,27 +4368,33 @@ function renderAddBookmarkChips() {
     const chip = document.createElement('div');
     chip.className = 'bookmark-chip';
     chip.innerHTML = `
-      <span class="bookmark-star">★</span>
-      <span>${escapeHtml(bm.title)} • ${formatCompactRupiah(bm.amount)}</span>
-      <button type="button" class="bookmark-del-x" title="Hapus Favorit">✕</button>
+      <button type="button" class="bookmark-use-btn">
+        <span class="bookmark-star" aria-hidden="true">★</span>
+        <span>${escapeHtml(bm.title)} • ${formatCompactRupiah(bm.amount)}</span>
+      </button>
+      <button type="button" class="bookmark-del-x" aria-label="Hapus Favorit ${escapeHtml(bm.title)}" title="Hapus Favorit">✕</button>
     `;
 
-    chip.addEventListener('click', () => {
-      triggerHaptic();
-      state.addAmountString = String(Math.round(bm.amount));
-      const matchedCat = state.categories.find((c) => c.id === bm.categoryId || c.name === bm.categoryName);
-      if (matchedCat) state.addCategory = matchedCat;
-      const noteInput = document.getElementById('add-note-input');
-      if (noteInput) noteInput.value = bm.note || '';
-      updateAddAmountDisplay();
-      renderAddCategoryChips();
-    });
+    const useBtn = chip.querySelector('.bookmark-use-btn');
+    if (useBtn) {
+      useBtn.addEventListener('click', () => {
+        triggerHaptic();
+        state.addAmountString = String(Math.round(bm.amount));
+        const matchedCat = state.categories.find((c) => c.id === bm.categoryId || c.name === bm.categoryName);
+        if (matchedCat) state.addCategory = matchedCat;
+        const noteInput = document.getElementById('add-note-input');
+        if (noteInput) noteInput.value = bm.note || '';
+        updateAddAmountDisplay();
+        renderAddCategoryChips();
+      });
+    }
 
     const delBtn = chip.querySelector('.bookmark-del-x');
     if (delBtn) {
       delBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         triggerHaptic();
+        recordTombstone('bookmarks', bm);
         state.bookmarks = state.bookmarks.filter((b) => b.id !== bm.id);
         saveData();
         renderAddBookmarkChips();
@@ -2800,7 +4423,9 @@ function renderAddBookmarkChips() {
         categoryName: cat ? cat.name : 'Lainnya',
         categoryIcon: cat ? (cat.icon || 'sparkles') : 'sparkles',
         note: noteVal,
-        type: state.addMode || 'expense'
+        type: state.addMode || 'expense',
+        updatedAt: new Date().toISOString(),
+        isDirty: true
       };
       state.bookmarks.unshift(newBm);
       saveData();
@@ -2837,47 +4462,38 @@ function saveNewExpense() {
   if (amt <= 0) return;
 
   const isIncome = state.addMode === 'income';
-  const typeLabel = isIncome ? 'pemasukan' : 'pengeluaran';
   const typeTitle = isIncome ? 'Pemasukan' : 'Pengeluaran';
 
   const note = document.getElementById('add-note-input').value.trim();
   const cat = state.addCategory || state.categories[0];
   const icon = cat ? (cat.icon || resolveCategoryIconName(cat)) : 'sparkles';
 
-  const dateStr = formatRelativeDate(state.addDate);
-  const dateSuffix = dateStr !== 'Hari Ini' ? ` pada ${dateStr}` : '';
+  const prefix = isIncome ? 'inc_' : 'exp_';
+  const nowIso = new Date().toISOString();
+  const newExpense = {
+    id: prefix + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
+    amount: amt,
+    note: note,
+    timestamp: state.addDate.toISOString(),
+    categoryId: cat ? cat.id : (isIncome ? 'inc_other' : 'cat_other'),
+    categoryName: cat ? cat.name : 'Lainnya',
+    categoryIcon: icon,
+    type: state.addMode || 'expense',
+    updatedAt: nowIso,
+    isDirty: true
+  };
 
-  showConfirmModal({
-    icon: isIncome ? '💚' : '📝',
-    title: `Catat ${typeTitle}?`,
-    message: `Catat ${typeLabel} sebesar ${formatRupiah(amt)} untuk kategori "${cat ? cat.name : 'Lainnya'}"${dateSuffix}?`,
-    confirmText: 'Simpan',
-    onConfirm: () => {
-      const prefix = isIncome ? 'inc_' : 'exp_';
-      const newExpense = {
-        id: prefix + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
-        amount: amt,
-        note: note,
-        timestamp: state.addDate.toISOString(),
-        categoryId: cat ? cat.id : (isIncome ? 'inc_other' : 'cat_other'),
-        categoryName: cat ? cat.name : 'Lainnya',
-        categoryIcon: icon,
-        type: state.addMode || 'expense'
-      };
+  state.expenses.unshift(newExpense);
+  saveData();
 
-      state.expenses.unshift(newExpense);
-      saveData();
+  document.getElementById('modal-add-expense').classList.remove('open');
+  triggerHaptic();
+  renderAll();
 
-      document.getElementById('modal-add-expense').classList.remove('open');
-      triggerHaptic();
-      renderAll();
-
-      showToast({
-        type: 'success',
-        title: `${typeTitle} Dicatat`,
-        message: `${newExpense.note || newExpense.categoryName} • ${formatRupiah(newExpense.amount)}`
-      });
-    }
+  showToast({
+    type: 'success',
+    title: `${typeTitle} Dicatat`,
+    message: `${newExpense.note || newExpense.categoryName} • ${formatRupiah(newExpense.amount)}`
   });
 }
 
@@ -2971,12 +4587,14 @@ function setupEditExpenseModal() {
   deleteBtn.addEventListener('click', () => {
     triggerHaptic();
     showConfirmModal({
-      icon: '🗑️',
+      icon: 'trash',
       title: 'Hapus Catatan?',
       message: 'Apakah kamu yakin ingin menghapus catatan transaksi ini secara permanen?',
       confirmText: 'Hapus',
       isDanger: true,
       onConfirm: () => {
+        const target = state.expenses.find((e) => e.id === state.editingExpenseId);
+        if (target) recordTombstone('expenses', target);
         state.expenses = state.expenses.filter((e) => e.id !== state.editingExpenseId);
         saveData();
         modal.classList.remove('open');
@@ -3113,7 +4731,7 @@ function saveEditedExpense() {
 
   const editingExp = state.expenses.find((e) => e.id === state.editingExpenseId);
   showConfirmModal({
-    icon: '✏️',
+    icon: 'edit',
     title: 'Simpan Perubahan?',
     message: 'Apakah kamu yakin ingin menyimpan perubahan pada transaksi ini?',
     confirmText: 'Simpan',
@@ -3131,7 +4749,9 @@ function saveEditedExpense() {
           categoryId: cat ? cat.id : 'cat_other',
           categoryName: cat ? cat.name : 'Lainnya',
           categoryIcon: finalIcon,
-          updatedAt: new Date().toISOString()
+          editedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          isDirty: true
         };
         delete state.expenses[idx].categoryEmoji;
         delete state.expenses[idx].emoji;
@@ -3245,7 +4865,9 @@ function setupCategoryManagerModal() {
       name: name,
       icon: selectedNewCatIcon,
       isDefault: false,
-      type: catManagerActiveTab
+      type: catManagerActiveTab,
+      updatedAt: new Date().toISOString(),
+      isDirty: true
     };
 
     state.categories.push(newCat);
@@ -3304,18 +4926,26 @@ function renderCategoryManagerList() {
     if (!cat.isDefault) {
       row.querySelector('.del-cat-btn').addEventListener('click', () => {
         triggerHaptic();
-        if (confirm(`Hapus kategori "${cat.name}"?`)) {
-          state.categories = state.categories.filter((c) => c.id !== cat.id);
-          saveData();
-          renderCategoryManagerList();
-          renderAll();
+        showConfirmModal({
+          icon: 'trash',
+          title: 'Hapus Kategori?',
+          message: `Hapus kategori "${cat.name}"? Transaksi yang sudah tercatat tetap aman.`,
+          confirmText: 'Hapus',
+          isDanger: true,
+          onConfirm: () => {
+            recordTombstone('categories', cat);
+            state.categories = state.categories.filter((c) => c.id !== cat.id);
+            saveData();
+            renderCategoryManagerList();
+            renderAll();
 
-          showToast({
-            type: 'danger',
-            title: 'Kategori Dihapus',
-            message: `Kategori "${cat.name}" telah dihapus`
-          });
-        }
+            showToast({
+              type: 'danger',
+              title: 'Kategori Dihapus',
+              message: `Kategori "${cat.name}" telah dihapus`
+            });
+          }
+        });
       });
     }
 
@@ -3447,6 +5077,8 @@ function saveBudgetManager() {
     monthlyTotalBudget,
     categoryBudgets
   };
+  state.budgetsDirty = true;
+  state.budgetsUpdatedAt = new Date().toISOString();
 
   saveData();
   modal.classList.remove('open');

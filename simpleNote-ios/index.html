@@ -6,28 +6,207 @@
   <title>Almi</title>
   
   <!-- PWA & Apple Web App Meta -->
-  <link rel="manifest" href="manifest.json?v=19">
+  <link rel="manifest" href="manifest.json?v=21">
   <meta name="theme-color" content="#F8F5F0">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Almi">
-  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=19">
-  <link rel="apple-touch-icon-precomposed" href="apple-touch-icon-precomposed.png?v=19">
-  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=19">
-  <link rel="icon" type="image/svg+xml" href="icon.svg?v=19">
-  
-  <link rel="stylesheet" href="style.css?v=19">
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=20">
+  <link rel="apple-touch-icon-precomposed" href="apple-touch-icon-precomposed.png?v=20">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=20">
+  <link rel="icon" type="image/svg+xml" href="icon.svg?v=20">
+
+  <link rel="stylesheet" href="style.css?v=21">
 </head>
 <body>
-  <!-- Top Floating Toast Notification Container (Dynamic Island style) -->
+  <!-- Top Floating Toast Notification Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <div id="app" class="app-container">
-    
-    <!-- Top Header Bar with Global Section Switcher -->
+  <!-- FULL-SCREEN AUTH GATE (Mandatory Login — Progressive Disclosure) -->
+  <section id="auth-gate-view" class="auth-gate-view hidden" aria-label="Masuk ke Almi">
+    <div class="auth-gate-scroll">
+      <div class="auth-gate-inner">
+        <!-- Stage 1: Calm Editorial Welcome -->
+        <div id="auth-stage-welcome" class="auth-stage">
+          <div class="auth-brand-row">
+            <img src="icon.svg?v=20" alt="Almi" class="auth-brand-mark" width="48" height="48">
+            <span class="auth-brand-name">Almi</span>
+          </div>
+
+          <h1 class="auth-headline">Catatan tenang untuk uang harianmu.</h1>
+          <p class="auth-subline">Catat dalam hitungan detik, tetap jalan tanpa sinyal, dan tersinkron privat khusus milikmu.</p>
+
+          <!-- Authentic product UI preview (data-ui, not generic illustration) -->
+          <div class="auth-preview-card" data-ui="journal-preview" aria-hidden="true">
+            <div class="auth-preview-head">
+              <span class="auth-preview-day">Hari ini</span>
+              <span class="auth-preview-total num">Rp 43.000</span>
+            </div>
+            <div class="auth-preview-row">
+              <span class="auth-preview-ico">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8h1a4 4 0 0 1 0 8h-1"></path><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"></path><line x1="6" y1="1" x2="6" y2="4"></line><line x1="10" y1="1" x2="10" y2="4"></line></svg>
+              </span>
+              <div class="auth-preview-meta">
+                <span class="auth-preview-title">Kopi Pagi</span>
+                <span class="auth-preview-sub">Kopi &amp; Jajan · 08:15</span>
+              </div>
+              <span class="auth-preview-amt num">Rp 18.000</span>
+            </div>
+            <div class="auth-preview-row">
+              <span class="auth-preview-ico">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"></path><path d="M7 2v20"></path><path d="M21 15V2v0a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"></path></svg>
+              </span>
+              <div class="auth-preview-meta">
+                <span class="auth-preview-title">Makan Siang</span>
+                <span class="auth-preview-sub">Makan &amp; Minum · 12:30</span>
+              </div>
+              <span class="auth-preview-amt num">Rp 25.000</span>
+            </div>
+          </div>
+
+          <div id="auth-config-notice" class="auth-notice-box" style="display: none;">
+            Konfigurasi Supabase belum diisi. Lengkapi <code>supabase-config.js</code> sesuai panduan <code>supabase/SETUP_GUIDE.md</code>.
+          </div>
+
+          <div class="auth-cta-stack">
+            <button id="btn-auth-google" type="button" class="auth-btn-primary auth-btn-google">
+              <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/>
+                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"/>
+                <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"/>
+                <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"/>
+              </svg>
+              <span>Lanjutkan dengan Google</span>
+            </button>
+
+            <button id="btn-auth-open-email" type="button" class="auth-btn-secondary">
+              Masuk atau Daftar dengan Email
+            </button>
+          </div>
+
+          <p class="auth-legal-note">
+            Dengan melanjutkan, kamu menyetujui <a href="./terms.html" data-legal-doc="terms" class="legal-doc-trigger" target="_blank" rel="noopener">Syarat Layanan</a> dan <a href="./privacy.html" data-legal-doc="privacy" class="legal-doc-trigger" target="_blank" rel="noopener">Kebijakan Privasi</a> Almi.
+          </p>
+        </div>
+
+        <!-- Stage 2: Focused Email / Register / Forgot / Verify / Recovery -->
+        <div id="auth-stage-email" class="auth-stage" style="display: none;">
+          <button id="btn-auth-back-welcome" type="button" class="auth-back-btn">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+            <span>Kembali</span>
+          </button>
+
+          <div id="auth-email-mode-tabs" class="auth-segmented" role="tablist">
+            <button id="btn-auth-tab-login" type="button" class="auth-seg-btn active" role="tab" aria-selected="true">Masuk</button>
+            <button id="btn-auth-tab-register" type="button" class="auth-seg-btn" role="tab" aria-selected="false">Buat Akun</button>
+          </div>
+
+          <h2 id="auth-form-heading" class="auth-form-heading">Masuk ke akun Almi</h2>
+          <p id="auth-form-sub" class="auth-form-sub">Gunakan email dan sandi akunmu.</p>
+
+          <!-- Login / Register Form -->
+          <form id="auth-email-form" class="auth-form" novalidate>
+            <div id="auth-field-name-wrap" class="auth-field-group" style="display: none;">
+              <label for="auth-input-name" class="auth-label">Nama panggilan</label>
+              <input id="auth-input-name" type="text" class="auth-input" placeholder="Mis. Budi" autocomplete="name">
+            </div>
+
+            <div class="auth-field-group">
+              <label for="auth-input-email" class="auth-label">Email</label>
+              <input id="auth-input-email" type="email" class="auth-input" placeholder="nama@email.com" autocomplete="email" inputmode="email" required>
+            </div>
+
+            <div id="auth-field-password-wrap" class="auth-field-group">
+              <label for="auth-input-password" class="auth-label">Sandi</label>
+              <div class="auth-password-wrap">
+                <input id="auth-input-password" type="password" class="auth-input" placeholder="Minimal 8 karakter" autocomplete="current-password" required>
+                <button id="btn-toggle-auth-pass" type="button" class="auth-eye-btn" aria-label="Tampilkan atau sembunyikan sandi">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                </button>
+              </div>
+            </div>
+
+            <div id="auth-field-confirm-wrap" class="auth-field-group" style="display: none;">
+              <label for="auth-input-confirm" class="auth-label">Ulangi sandi</label>
+              <input id="auth-input-confirm" type="password" class="auth-input" placeholder="Ketik ulang sandi" autocomplete="new-password">
+            </div>
+
+            <div id="auth-gate-error" class="auth-inline-error" role="alert" style="display: none;"></div>
+            <div id="auth-gate-info" class="auth-inline-info" style="display: none;"></div>
+
+            <button id="btn-auth-email-submit" type="submit" class="auth-btn-primary">Masuk</button>
+
+            <div id="auth-forgot-row" class="auth-text-action-row">
+              <button id="btn-auth-forgot" type="button" class="auth-link-btn">Lupa sandi?</button>
+              <button id="btn-auth-switch-register" type="button" class="auth-link-btn">Belum punya akun? Buat Akun</button>
+            </div>
+          </form>
+
+          <!-- Verify Email Pending State -->
+          <div id="auth-verify-panel" class="auth-status-panel" style="display: none;">
+            <p class="auth-status-text">Kami telah mengirim tautan konfirmasi ke <strong id="auth-verify-email"></strong>. Buka email tersebut untuk mengaktifkan akunmu.</p>
+            <button id="btn-auth-resend-verify" type="button" class="auth-btn-secondary">Kirim Ulang Email Verifikasi</button>
+            <button id="btn-auth-goto-login" type="button" class="auth-btn-primary">Sudah Verifikasi, Masuk</button>
+          </div>
+
+          <p class="auth-legal-note" style="margin-top: 16px;">
+            <a href="./terms.html" data-legal-doc="terms" class="legal-doc-trigger" target="_blank" rel="noopener">Syarat Layanan</a> · <a href="./privacy.html" data-legal-doc="privacy" class="legal-doc-trigger" target="_blank" rel="noopener">Kebijakan Privasi</a>
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- FULL-SCREEN APP LOCK OVERLAY (Optional 4-Digit PIN + Biometrics) -->
+  <section id="app-lock-overlay" class="app-lock-overlay hidden" aria-label="Kunci Privasi Almi">
+    <div class="app-lock-inner">
+      <img src="icon.svg?v=20" alt="Almi" class="auth-brand-mark" width="44" height="44">
+      <h2 id="app-lock-title" class="app-lock-title">Buka Kunci Almi</h2>
+      <p id="app-lock-subtitle" class="app-lock-sub">Masukkan PIN 4 digit untuk melanjutkan.</p>
+
+      <div id="app-lock-dots" class="pin-dots-row" aria-live="polite">
+        <span class="pin-dot"></span>
+        <span class="pin-dot"></span>
+        <span class="pin-dot"></span>
+        <span class="pin-dot"></span>
+      </div>
+      <div id="app-lock-error" class="auth-inline-error" style="display: none; text-align: center;"></div>
+
+      <div id="app-lock-keypad" class="pin-keypad-grid">
+        <button type="button" class="pin-key num" data-pin="1">1</button>
+        <button type="button" class="pin-key num" data-pin="2">2</button>
+        <button type="button" class="pin-key num" data-pin="3">3</button>
+        <button type="button" class="pin-key num" data-pin="4">4</button>
+        <button type="button" class="pin-key num" data-pin="5">5</button>
+        <button type="button" class="pin-key num" data-pin="6">6</button>
+        <button type="button" class="pin-key num" data-pin="7">7</button>
+        <button type="button" class="pin-key num" data-pin="8">8</button>
+        <button type="button" class="pin-key num" data-pin="9">9</button>
+        <button type="button" id="btn-pin-biometric" class="pin-key pin-key-sec" aria-label="Buka dengan Face ID atau biometrik" style="visibility: hidden;">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3H5a2 2 0 0 0-2 2v2"></path><path d="M17 3h2a2 2 0 0 1 2 2v2"></path><path d="M21 17v2a2 2 0 0 1-2 2h-2"></path><path d="M3 17v2a2 2 0 0 0 2 2h2"></path><path d="M9 10v.01"></path><path d="M15 10v.01"></path><path d="M9.5 15a3.5 3.5 0 0 0 5 0"></path></svg>
+        </button>
+        <button type="button" class="pin-key num" data-pin="0">0</button>
+        <button type="button" class="pin-key pin-key-sec" data-pin="back" aria-label="Hapus digit">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"></path><line x1="18" y1="9" x2="12" y2="15"></line><line x1="12" y1="9" x2="18" y2="15"></line></svg>
+        </button>
+      </div>
+
+      <button id="btn-lock-cancel" type="button" class="auth-link-btn" style="display: none; margin-top: 12px;">Batal</button>
+    </div>
+  </section>
+
+  <div id="app" class="app-container hidden">
+
+    <!-- Top Header Bar with Account Identity Pill + Global Section Switcher -->
     <header class="app-header">
       <div class="header-content-split">
-        <h1 class="brand-title">Almi</h1>
+        <div class="header-brand-left">
+          <button id="btn-header-account" type="button" class="header-avatar-btn" aria-label="Buka akun dan pengaturan">
+            <span id="header-avatar-visual" class="header-avatar-circle">A</span>
+            <span id="header-sync-dot" class="header-sync-dot synced" aria-hidden="true"></span>
+          </button>
+          <h1 class="brand-title">Almi</h1>
+        </div>
         <div class="global-section-switcher">
           <button id="btn-section-expense" class="section-switch-btn active" type="button">Pengeluaran</button>
           <button id="btn-section-income" class="section-switch-btn" type="button">Pemasukan</button>
@@ -43,7 +222,7 @@
         <!-- Direct Canvas Hero Header -->
         <div class="canvas-hero">
           <div class="hero-date-line">
-            <span id="hero-day-name" class="hero-tag">HARI INI</span>
+            <span id="hero-day-name" class="hero-tag">Hari ini</span>
             <span class="hero-dot">•</span>
             <span id="hero-full-date" class="hero-date">Memuat...</span>
           </div>
@@ -85,7 +264,7 @@
         <!-- Canvas Hero: Pemasukan -->
         <div class="canvas-hero income-hero">
           <div class="hero-date-line">
-            <span class="hero-tag income-tag">RUANG PEMASUKAN</span>
+            <span class="hero-tag income-tag">Ruang pemasukan</span>
             <span class="hero-dot">•</span>
             <span id="income-full-date" class="hero-date">Memuat...</span>
           </div>
@@ -201,7 +380,7 @@
 
         <!-- Monthly Summary Card -->
         <div class="stats-summary-card">
-          <div id="stats-active-mode-label" class="stats-micro-label">TOTAL PENGELUARAN BULAN INI</div>
+          <div id="stats-active-mode-label" class="stats-micro-label">Total pengeluaran bulan ini</div>
           <div id="stats-monthly-total" class="stats-big-number">Rp 0</div>
           <div id="stats-average-daily" class="stats-subtext">Rata-rata: Rp 0/hari</div>
         </div>
@@ -215,7 +394,7 @@
           <div class="donut-chart-container">
             <svg id="donut-svg" viewBox="0 0 200 200" width="180" height="180"></svg>
             <div class="donut-center-label">
-              <span class="donut-micro">TOTAL</span>
+              <span class="donut-micro">Total</span>
               <span id="donut-center-amount" class="donut-total">Rp 0</span>
             </div>
           </div>
@@ -254,151 +433,223 @@
         </div>
       </section>
 
-      <!-- TAB 4: SETTINGS VIEW -->
+      <!-- TAB 4: SETTINGS VIEW (Grouped Inset List — iOS HIG & taste-skill) -->
       <section id="tab-settings" class="tab-pane">
-        <!-- Category Management Section -->
+        <!-- Top Account & Profile Card -->
         <div class="settings-group">
-          <div class="settings-group-header">KUSTOMISASI</div>
-          <div class="settings-card">
-            <div class="settings-row" id="btn-open-cat-manager">
-              <div class="row-left">
-                <span class="settings-svg-badge">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path>
-                    <line x1="7" y1="7" x2="7.01" y2="7"></line>
-                  </svg>
-                </span>
-                <span class="row-title">Kelola Kategori</span>
+          <div class="settings-card account-profile-card">
+            <div class="account-profile-top">
+              <div class="account-avatar-wrap">
+                <button id="btn-upload-avatar" type="button" class="account-avatar-btn" aria-label="Ubah foto profil">
+                  <span id="settings-avatar-visual" class="account-avatar-circle">A</span>
+                  <span class="account-avatar-cam" aria-hidden="true">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+                  </span>
+                </button>
+                <input type="file" id="avatar-file-input" accept="image/png,image/jpeg,image/webp" style="display:none;">
               </div>
-              <span class="row-arrow">›</span>
+
+              <div class="account-profile-meta">
+                <div class="account-name-row">
+                  <span id="settings-profile-name" class="account-profile-name">Pengguna</span>
+                  <button id="btn-edit-profile-name" type="button" class="account-inline-edit-btn" aria-label="Ubah nama tampilan">Ubah</button>
+                </div>
+                <div id="settings-profile-email" class="account-profile-email">-</div>
+                <div class="account-badges-row">
+                  <span id="settings-provider-badge" class="account-soft-pill">Email</span>
+                  <span id="settings-total-records" class="account-record-count num">0 transaksi</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-divider"></div>
+
+            <div class="account-sync-strip">
+              <span id="storage-status-badge" class="sync-status-line">
+                <span class="accent-dot" style="background:#10B981;"></span> Cloud tersinkron
+              </span>
+              <button id="btn-sync-now" type="button" class="sync-now-btn">Sinkronkan</button>
             </div>
           </div>
         </div>
 
-        <!-- Format Section -->
+        <!-- Group 1: Jurnal & tampilan -->
         <div class="settings-group">
-          <div class="settings-group-header">FORMAT & SATUAN</div>
+          <div class="settings-group-header">Jurnal &amp; tampilan</div>
           <div class="settings-card">
-            <div class="settings-row">
+            <button type="button" class="settings-row settings-row-btn" id="btn-open-cat-manager">
               <div class="row-left">
-                <span class="settings-svg-badge">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="2" y="5" width="20" height="14" rx="2"></rect>
-                    <line x1="2" y1="10" x2="22" y2="10"></line>
-                  </svg>
+                <span class="settings-plain-ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path><line x1="7" y1="7" x2="7.01" y2="7"></line></svg>
                 </span>
-                <span class="row-title">Mata Uang</span>
+                <span class="row-title">Kelola kategori</span>
               </div>
-              <span class="row-value">IDR (Rupiah)</span>
+              <span class="row-arrow">›</span>
+            </button>
+            <div class="settings-divider"></div>
+
+            <button type="button" class="settings-row settings-row-btn" id="btn-settings-open-budget">
+              <div class="row-left">
+                <span class="settings-plain-ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="6"></circle><circle cx="12" cy="12" r="2"></circle></svg>
+                </span>
+                <span class="row-title">Batas anggaran bulanan</span>
+              </div>
+              <span class="row-arrow">›</span>
+            </button>
+            <div class="settings-divider"></div>
+
+            <div class="settings-row settings-row-theme">
+              <div class="row-left">
+                <span class="settings-plain-ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+                </span>
+                <label for="select-theme-mode" class="row-title">Tema tampilan</label>
+              </div>
+              <select id="select-theme-mode" class="settings-inline-select" aria-label="Pilih tema tampilan">
+                <option value="light">Kertas Terang</option>
+                <option value="dark">Malam Hangat</option>
+                <option value="system">Ikuti Sistem</option>
+              </select>
             </div>
             <div class="settings-divider"></div>
+
             <div class="settings-row">
-              <span class="row-title-sub">Contoh Format</span>
-              <span class="row-value-bold">Rp 75.000</span>
+              <div class="row-left">
+                <span class="settings-plain-ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg>
+                </span>
+                <span class="row-title">Mata uang</span>
+              </div>
+              <span class="row-value num">IDR (Rp 75.000)</span>
             </div>
           </div>
         </div>
 
-        <!-- Privacy Section -->
+        <!-- Group 2: Keamanan & perangkat -->
         <div class="settings-group">
-          <div class="settings-group-header">PRIVASI & PENYIMPANAN</div>
-          <div class="settings-card info-card">
-            <div class="info-svg-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-              </svg>
-            </div>
-            <div class="info-content">
-              <strong>100% Offline & Lokal</strong>
-              <p>Semua catatan pengeluaran tersimpan langsung di browser iPhone kamu via IndexedDB & Sync Lokal. Tidak ada tracking, analitik, atau server cloud pihak ketiga.</p>
-            </div>
-          </div>
-        </div>
-
-        <!-- Data Management Section -->
-        <div class="settings-group">
-          <div class="settings-group-header">MANAJEMEN & KEAMANAN DATA</div>
+          <div class="settings-group-header">Keamanan &amp; perangkat</div>
           <div class="settings-card">
-            <div class="settings-row">
-              <span class="row-title">Total Catatan</span>
-              <span id="settings-total-records" class="row-value">0 transaksi</span>
-            </div>
-            <div class="settings-divider"></div>
-            <div class="settings-row">
-              <span class="row-title">Status Penyimpanan</span>
-              <span id="storage-status-badge" class="row-value"><span class="accent-dot" style="background:#10B981;"></span> Persisten (IndexedDB)</span>
-            </div>
-            <div class="settings-divider"></div>
-            
-            <!-- Backup & Restore -->
-            <div class="settings-row" id="btn-export-backup">
+            <button type="button" class="settings-row settings-row-btn" id="btn-open-applock-settings">
               <div class="row-left">
-                <span class="settings-svg-badge">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                    <polyline points="7 10 12 15 17 10"></polyline>
-                    <line x1="12" y1="15" x2="12" y2="3"></line>
-                  </svg>
+                <span class="settings-plain-ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
                 </span>
-                <span class="row-title">Cadangkan Data (Ekspor JSON)</span>
+                <span class="row-title">Kunci aplikasi (PIN &amp; Biometrik)</span>
+              </div>
+              <div class="row-right-meta">
+                <span id="settings-applock-status" class="row-value">Nonaktif</span>
+                <span class="row-arrow">›</span>
+              </div>
+            </button>
+            <div class="settings-divider"></div>
+
+            <button type="button" class="settings-row settings-row-btn" id="btn-open-devices">
+              <div class="row-left">
+                <span class="settings-plain-ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>
+                </span>
+                <span class="row-title">Perangkat yang sedang login</span>
+              </div>
+              <div class="row-right-meta">
+                <span id="settings-devices-count" class="row-value num">1 aktif</span>
+                <span class="row-arrow">›</span>
+              </div>
+            </button>
+
+            <div id="row-change-password-divider" class="settings-divider"></div>
+            <button type="button" id="row-change-password" class="settings-row settings-row-btn">
+              <div class="row-left">
+                <span class="settings-plain-ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path></svg>
+                </span>
+                <span class="row-title">Ubah sandi akun</span>
               </div>
               <span class="row-arrow">›</span>
-            </div>
+            </button>
+
             <div class="settings-divider"></div>
-            
-            <div class="settings-row" id="btn-import-backup">
+            <button type="button" class="settings-row settings-row-btn" id="btn-export-backup">
               <div class="row-left">
-                <span class="settings-svg-badge">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                    <polyline points="17 8 12 3 7 8"></polyline>
-                    <line x1="12" y1="3" x2="12" y2="15"></line>
-                  </svg>
+                <span class="settings-plain-ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                 </span>
-                <span class="row-title">Pulihkan Data (Impor JSON)</span>
+                <span class="row-title">Cadangkan data (Ekspor JSON)</span>
               </div>
               <span class="row-arrow">›</span>
-            </div>
+            </button>
+            <div class="settings-divider"></div>
+
+            <button type="button" class="settings-row settings-row-btn" id="btn-import-backup">
+              <div class="row-left">
+                <span class="settings-plain-ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+                </span>
+                <span class="row-title">Pulihkan data (Impor JSON)</span>
+              </div>
+              <span class="row-arrow">›</span>
+            </button>
             <input type="file" id="import-json-input" accept=".json,application/json" style="display:none;">
-            <div id="row-change-password-divider" class="settings-divider" style="display:none;"></div>
-            <div id="row-change-password" class="settings-row" style="display:none; cursor: pointer;">
+          </div>
+        </div>
+
+        <!-- Group 3: Panel Admin (Hidden unless profile.is_admin === true) -->
+        <div id="settings-group-admin" class="settings-group" style="display: none;">
+          <div class="settings-group-header">Panel admin</div>
+          <div class="settings-card">
+            <button type="button" class="settings-row settings-row-btn" id="btn-open-admin-stats">
               <div class="row-left">
-                <span class="row-icon-box" style="background: rgba(224, 90, 43, 0.1); color: var(--sn-accent);">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-                    <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-                  </svg>
+                <span class="settings-plain-ico">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
                 </span>
-                <span class="row-title">Ubah Sandi Rahasia</span>
+                <span class="row-title">Statistik pengguna Almi</span>
               </div>
               <span class="row-arrow">›</span>
-            </div>
-            <div class="settings-divider"></div>
-
-            <button id="btn-reset-data" class="destructive-row-btn">
-              <span>Bersihkan Semua Data Transaksi</span>
             </button>
           </div>
         </div>
 
-        <!-- About Section -->
+        <!-- Group 4: Tentang & privasi -->
         <div class="settings-group">
-          <div class="settings-group-header">TENTANG</div>
+          <div class="settings-group-header">Tentang &amp; privasi</div>
           <div class="settings-card">
-            <div class="settings-row">
-              <span class="row-title">Aplikasi</span>
-              <span class="row-value">Almi</span>
-            </div>
+            <a class="settings-row settings-row-link legal-doc-trigger" data-legal-doc="privacy" href="./privacy.html" target="_blank" rel="noopener">
+              <span class="row-title">Kebijakan Privasi</span>
+              <span class="row-arrow">›</span>
+            </a>
+            <div class="settings-divider"></div>
+            <a class="settings-row settings-row-link legal-doc-trigger" data-legal-doc="terms" href="./terms.html" target="_blank" rel="noopener">
+              <span class="row-title">Syarat Layanan</span>
+              <span class="row-arrow">›</span>
+            </a>
             <div class="settings-divider"></div>
             <div class="settings-row">
-              <span class="row-title">Tagline</span>
-              <span class="row-value" style="font-style: italic; font-size: 12px;">A gentle companion for everyday money.</span>
+              <span class="row-title">Versi aplikasi</span>
+              <span class="row-value num">Almi 2.0</span>
             </div>
+          </div>
+        </div>
+
+        <!-- Group 5: Sesi & Zona bahaya -->
+        <div class="settings-group">
+          <div class="settings-group-header">Sesi akun</div>
+          <div class="settings-card">
+            <button id="btn-logout-account" type="button" class="neutral-action-row-btn">
+              <span>Keluar dari Akun</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="settings-group" style="margin-bottom: 32px;">
+          <div class="settings-group-header">Zona bahaya</div>
+          <div class="settings-card">
+            <button id="btn-reset-data" type="button" class="destructive-row-btn">
+              <span>Bersihkan Semua Transaksi</span>
+            </button>
             <div class="settings-divider"></div>
-            <div class="settings-row">
-              <span class="row-title">Aksen Tema</span>
-              <span class="row-value"><span class="accent-dot"></span> Oranye Terracotta</span>
-            </div>
+            <button id="btn-delete-account" type="button" class="destructive-row-btn">
+              <span>Hapus Akun Permanen</span>
+            </button>
           </div>
         </div>
       </section>
@@ -487,7 +738,7 @@
 
         <!-- Favorit Cepat (1-Tap Bookmark Presets) -->
         <div id="add-bookmarks-section" class="sheet-bookmarks-section">
-          <div class="sheet-micro-label">FAVORIT CEPAT</div>
+          <div class="sheet-micro-label">Favorit cepat</div>
           <div class="sheet-category-scroll" style="margin-bottom: 8px;">
             <div id="add-bookmark-chips" class="chips-row"></div>
           </div>
@@ -648,52 +899,197 @@
       </div>
     </div>
 
-    <!-- MODAL: CONFIRM ACTION -->
+    <!-- MODAL: CONFIRM ACTION (Clean Outline Vector Icon — No Emoji) -->
     <div id="modal-confirm-dialog" class="modal-backdrop">
       <div class="modal-sheet confirm-sheet">
         <div class="sheet-grabber"></div>
         <div class="confirm-modal-body">
-          <div id="confirm-dialog-icon" class="confirm-dialog-icon">⚠️</div>
+          <div id="confirm-dialog-icon" class="confirm-dialog-icon"></div>
           <h3 id="confirm-dialog-title" class="confirm-dialog-title">Konfirmasi</h3>
           <p id="confirm-dialog-message" class="confirm-dialog-message">Apakah kamu yakin?</p>
           <div class="confirm-dialog-actions">
-            <button id="btn-confirm-cancel" class="confirm-btn-cancel">Batal</button>
-            <button id="btn-confirm-proceed" class="confirm-btn-proceed">Lanjutkan</button>
+            <button id="btn-confirm-cancel" type="button" class="confirm-btn-cancel">Batal</button>
+            <button id="btn-confirm-proceed" type="button" class="confirm-btn-proceed">Lanjutkan</button>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- MODAL: DELETE PASSWORD & AUTH -->
-    <div id="modal-delete-password" class="modal-backdrop">
+    <!-- MODAL: ACCOUNT DANGER CONFIRM (Password for Email / Type HAPUS for Google) -->
+    <div id="modal-account-danger-confirm" class="modal-backdrop">
       <div class="modal-sheet auth-sheet">
         <div class="sheet-grabber"></div>
         <div class="sheet-header">
-          <button id="btn-close-auth-modal" class="sheet-header-btn">Batal</button>
-          <span id="auth-modal-title" class="sheet-title">Sandi Rahasia</span>
+          <button id="btn-close-danger-confirm" type="button" class="sheet-header-btn">Batal</button>
+          <span id="danger-confirm-title" class="sheet-title">Konfirmasi Keamanan</span>
           <div style="width: 50px;"></div>
         </div>
         <div class="auth-modal-content">
-          <p id="auth-modal-desc" class="auth-modal-desc">Masukkan sandi rahasia untuk melanjutkan.</p>
-          
-          <div id="auth-field-old" class="auth-field-group" style="display: none;">
-            <label class="auth-label">Sandi Lama</label>
-            <input type="password" id="input-auth-old" class="auth-input" placeholder="Masukkan sandi lama..." autocomplete="current-password">
+          <p id="danger-confirm-desc" class="auth-modal-desc">Verifikasi identitas akunmu untuk melanjutkan.</p>
+          <div class="auth-field-group">
+            <label id="danger-confirm-label" for="input-danger-verify" class="auth-label">Sandi akun</label>
+            <input type="password" id="input-danger-verify" class="auth-input" placeholder="Masukkan sandi akun..." autocomplete="current-password">
+          </div>
+          <div id="danger-confirm-error" class="auth-inline-error" style="display: none;"></div>
+          <button id="btn-danger-confirm-submit" type="button" class="auth-submit-btn danger">Lanjutkan</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: CHANGE ACCOUNT PASSWORD -->
+    <div id="modal-change-password" class="modal-backdrop">
+      <div class="modal-sheet auth-sheet">
+        <div class="sheet-grabber"></div>
+        <div class="sheet-header">
+          <button id="btn-close-change-pw" type="button" class="sheet-header-btn">Batal</button>
+          <span class="sheet-title">Ubah Sandi Akun</span>
+          <div style="width: 50px;"></div>
+        </div>
+        <div class="auth-modal-content">
+          <p class="auth-modal-desc">Masukkan sandi saat ini dan tentukan sandi baru (minimal 8 karakter).</p>
+          <div class="auth-field-group">
+            <label for="input-pw-current" class="auth-label">Sandi saat ini</label>
+            <input type="password" id="input-pw-current" class="auth-input" placeholder="Sandi saat ini" autocomplete="current-password">
+          </div>
+          <div class="auth-field-group">
+            <label for="input-pw-new" class="auth-label">Sandi baru</label>
+            <input type="password" id="input-pw-new" class="auth-input" placeholder="Minimal 8 karakter" autocomplete="new-password">
+          </div>
+          <div class="auth-field-group">
+            <label for="input-pw-confirm" class="auth-label">Ulangi sandi baru</label>
+            <input type="password" id="input-pw-confirm" class="auth-input" placeholder="Ketik ulang sandi baru" autocomplete="new-password">
+          </div>
+          <div id="change-pw-error" class="auth-inline-error" style="display: none;"></div>
+          <button id="btn-submit-change-pw" type="button" class="auth-btn-primary">Simpan Sandi Baru</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: EDIT PROFILE NAME -->
+    <div id="modal-edit-profile" class="modal-backdrop">
+      <div class="modal-sheet auth-sheet">
+        <div class="sheet-grabber"></div>
+        <div class="sheet-header">
+          <button id="btn-close-edit-profile" type="button" class="sheet-header-btn">Batal</button>
+          <span class="sheet-title">Ubah Nama Tampilan</span>
+          <div style="width: 50px;"></div>
+        </div>
+        <div class="auth-modal-content">
+          <div class="auth-field-group">
+            <label for="input-edit-display-name" class="auth-label">Nama tampilan</label>
+            <input type="text" id="input-edit-display-name" class="auth-input" placeholder="Nama panggilan kamu" autocomplete="name">
+          </div>
+          <button id="btn-save-profile-name" type="button" class="auth-btn-primary">Simpan Nama</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: APP LOCK SETTINGS (PIN 4 Digit & Biometrics) -->
+    <div id="modal-applock-settings" class="modal-backdrop">
+      <div class="modal-sheet auth-sheet">
+        <div class="sheet-grabber"></div>
+        <div class="sheet-header">
+          <button id="btn-close-applock-settings" type="button" class="sheet-header-btn">Tutup</button>
+          <span class="sheet-title">Kunci Aplikasi</span>
+          <div style="width: 50px;"></div>
+        </div>
+        <div class="auth-modal-content">
+          <p class="auth-modal-desc">Lindungi jurnal keuanganmu dengan PIN 4 digit (dan Face ID / Biometrik bila tersedia) saat aplikasi dibuka kembali.</p>
+          <div class="settings-card" style="margin-bottom: 14px;">
+            <div class="settings-row">
+              <span class="row-title">Kunci PIN 4 digit</span>
+              <button type="button" id="toggle-applock-enabled" role="switch" aria-checked="false" aria-label="Aktifkan kunci PIN 4 digit" class="almi-switch-btn">
+                <span class="almi-switch-track"></span>
+              </button>
+            </div>
+            <div id="applock-bio-divider" class="settings-divider" style="display: none;"></div>
+            <div id="applock-bio-row" class="settings-row" style="display: none;">
+              <span class="row-title">Buka dengan Face ID / Biometrik</span>
+              <button type="button" id="toggle-applock-bio" role="switch" aria-checked="false" aria-label="Aktifkan buka kunci biometrik" class="almi-switch-btn">
+                <span class="almi-switch-track"></span>
+              </button>
+            </div>
+          </div>
+          <button id="btn-change-pin-code" type="button" class="auth-btn-secondary" style="display: none;">Ubah Kode PIN 4 Digit</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: ACTIVE DEVICE SESSIONS -->
+    <div id="modal-device-sessions" class="modal-backdrop">
+      <div class="modal-sheet auth-sheet">
+        <div class="sheet-grabber"></div>
+        <div class="sheet-header">
+          <button id="btn-close-devices" type="button" class="sheet-header-btn">Tutup</button>
+          <span class="sheet-title">Perangkat Aktif</span>
+          <div style="width: 50px;"></div>
+        </div>
+        <div class="auth-modal-content">
+          <p class="auth-modal-desc">Daftar perangkat yang terhubung ke akun Almi milikmu. Cabut akses perangkat yang tidak dikenali atau tertinggal.</p>
+          <div id="device-sessions-list" class="device-sessions-list"></div>
+          <button id="btn-revoke-other-devices" type="button" class="auth-btn-danger-outline" style="margin-top: 14px;">Keluar dari Semua Perangkat Lain</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: LEGACY LOCAL DATA MIGRATION (One-Time on First Login) -->
+    <div id="modal-legacy-migration" class="modal-backdrop">
+      <div class="modal-sheet confirm-sheet">
+        <div class="sheet-grabber"></div>
+        <div class="confirm-modal-body">
+          <div class="confirm-dialog-icon neutral">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+          </div>
+          <h3 class="confirm-dialog-title">Pindahkan Catatan Lama?</h3>
+          <p id="legacy-migration-message" class="confirm-dialog-message">Ditemukan catatan lama di perangkat ini. Pindahkan seluruh catatan tersebut ke akun barumu?</p>
+          <div class="confirm-dialog-actions">
+            <button id="btn-legacy-discard" type="button" class="confirm-btn-cancel">Abaikan</button>
+            <button id="btn-legacy-migrate" type="button" class="confirm-btn-proceed neutral">Pindahkan ke Akun</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: PRIVACY-PRESERVING ADMIN STATS (is_admin === true only) -->
+    <div id="modal-admin-stats" class="modal-backdrop">
+      <div class="modal-sheet">
+        <div class="sheet-grabber"></div>
+        <div class="sheet-header">
+          <button id="btn-close-admin-stats" type="button" class="sheet-header-btn">Tutup</button>
+          <span class="sheet-title">Statistik Pengguna Almi</span>
+          <button id="btn-refresh-admin-stats" type="button" class="sheet-header-btn">Muat ulang</button>
+        </div>
+        <div class="admin-stats-body">
+          <div id="admin-kpi-strip" class="admin-kpi-strip">
+            <div class="admin-kpi-cell">
+              <span class="admin-kpi-label">Total pengguna</span>
+              <span id="admin-stat-total" class="admin-kpi-val num">-</span>
+            </div>
+            <div class="admin-kpi-cell">
+              <span class="admin-kpi-label">Terverifikasi</span>
+              <span id="admin-stat-verified" class="admin-kpi-val num">-</span>
+            </div>
+            <div class="admin-kpi-cell">
+              <span class="admin-kpi-label">Aktif 7 hari</span>
+              <span id="admin-stat-active" class="admin-kpi-val num">-</span>
+            </div>
           </div>
 
-          <div id="auth-field-new" class="auth-field-group">
-            <label id="auth-new-label" class="auth-label">Sandi Rahasia</label>
-            <input type="password" id="input-auth-new" class="auth-input" placeholder="Masukkan sandi..." autocomplete="new-password">
+          <div class="admin-section-block">
+            <div class="admin-block-head">
+              <span class="admin-block-title">Pendaftar baru (14 hari terakhir)</span>
+            </div>
+            <div id="admin-daily-chart" class="admin-daily-chart"></div>
           </div>
 
-          <div id="auth-field-confirm" class="auth-field-group" style="display: none;">
-            <label class="auth-label">Ulangi Sandi</label>
-            <input type="password" id="input-auth-confirm" class="auth-input" placeholder="Ulangi sandi..." autocomplete="new-password">
+          <div class="admin-section-block">
+            <div class="admin-block-head">
+              <span class="admin-block-title">Distribusi perangkat aktif</span>
+            </div>
+            <div id="admin-platform-list" class="admin-platform-list"></div>
           </div>
 
-          <div id="auth-error-msg" class="auth-error-msg" style="display: none;"></div>
-
-          <button id="btn-auth-submit" class="auth-submit-btn">Lanjutkan</button>
+          <p class="admin-privacy-seal">Privasi terkunci RLS: Panel ini hanya membaca metrik agregat pendaftaran akun dan tidak memiliki akses ke isi catatan keuangan pengguna mana pun.</p>
         </div>
       </div>
     </div>
@@ -705,17 +1101,17 @@
         <div class="sheet-header">
           <button id="btn-close-budget-manager" class="sheet-header-btn">Batal</button>
           <span class="sheet-title">Atur Target Anggaran</span>
-          <button id="btn-reset-budget-inputs" class="sheet-header-btn" style="color: #DC2626; font-weight: 600;">Reset</button>
+          <button id="btn-reset-budget-inputs" class="sheet-header-btn" style="color: var(--sn-danger); font-weight: 600;">Reset</button>
         </div>
 
         <div class="budget-modal-body">
           <div class="budget-field-card">
-            <label class="auth-label" for="input-monthly-budget">ANGGARAN BULANAN TOTAL (RP)</label>
-            <input type="number" id="input-monthly-budget" class="auth-input" placeholder="Contoh: 3000000 (0 = nonaktif)" inputmode="numeric">
-            <div id="monthly-budget-preview" class="budget-input-preview"></div>
+            <label class="auth-label" for="input-monthly-budget">Anggaran bulanan total (Rp)</label>
+            <input type="number" id="input-monthly-budget" class="auth-input num" placeholder="Contoh: 3000000 (0 = nonaktif)" inputmode="numeric">
+            <div id="monthly-budget-preview" class="budget-input-preview num"></div>
           </div>
 
-          <div class="sheet-micro-label" style="margin: 10px 0 6px 2px;">BATAS PER KATEGORI (OPSIONAL)</div>
+          <div class="sheet-micro-label" style="margin: 12px 0 6px 2px;">Batas per kategori (opsional)</div>
           <div id="budget-categories-list" class="budget-categories-list"></div>
 
           <button id="btn-save-budget" class="sheet-save-btn" style="margin-top: 12px;">
@@ -727,6 +1123,21 @@
 
   </div>
 
-  <script src="app.js?v=19"></script>
+  <!-- MODAL: IN-APP LEGAL DOCUMENT READER (Works on Auth Gate, Standalone PWA, & CDP) -->
+  <div id="modal-legal-doc" class="modal-backdrop legal-doc-backdrop">
+    <div class="modal-sheet legal-doc-sheet">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-header">
+        <button id="btn-close-legal-doc" type="button" class="sheet-header-btn">Tutup</button>
+        <span id="legal-doc-title" class="sheet-title">Kebijakan Privasi</span>
+        <a id="legal-doc-ext-link" href="./privacy.html" target="_blank" rel="noopener" class="sheet-header-btn" style="font-size: 13.5px;">Buka Penuh</a>
+      </div>
+      <div id="legal-doc-body" class="legal-doc-body">Memuat dokumen...</div>
+    </div>
+  </div>
+
+  <script src="supabase-config.js?v=21"></script>
+  <script src="supabase-client.js?v=21"></script>
+  <script src="app.js?v=21"></script>
 </body>
 </html>

@@ -8,8 +8,12 @@ const tmpAppIconSrc = '/tmp/almi-icon-1024.png';
 
 const runtimeFiles = [
   'index.html',
+  'supabase-config.js',
+  'supabase-client.js',
   'app.js',
   'style.css',
+  'privacy.html',
+  'terms.html',
   'manifest.json',
   'sw.js',
   'icon.svg',

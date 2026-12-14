@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Kebijakan Privasi — Almi</title>
+  <link rel="icon" type="image/svg+xml" href="icon.svg?v=20">
+  <style>
+    :root {
+      --bg: #F8F5F0;
+      --surface: #FFFFFF;
+      --ink: #1C1917;
+      --muted: #655F5B;
+      --border: #E6DFD5;
+      --accent: #1C1917;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #121110;
+        --surface: #1C1A18;
+        --ink: #F5F2EC;
+        --muted: #B5AFA8;
+        --border: #2C2825;
+        --accent: #F5F2EC;
+      }
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.65;
+      padding: 32px 20px 64px;
+    }
+    .wrap {
+      max-width: 680px;
+      margin: 0 auto;
+    }
+    .back-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 44px;
+      color: var(--ink);
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 600;
+      margin-bottom: 16px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 24px;
+    }
+    h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 6px; }
+    .updated { font-size: 13px; color: var(--muted); margin-bottom: 24px; }
+    h2 { font-size: 16px; font-weight: 600; margin: 22px 0 8px; }
+    p, li { font-size: 14.5px; color: var(--ink); margin-bottom: 10px; }
+    ul { padding-left: 20px; margin-bottom: 12px; }
+    .note {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      font-size: 13.5px;
+      color: var(--muted);
+      margin-top: 20px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <a class="back-link" href="./index.html">&larr; Kembali ke Almi</a>
+    <article class="card">
+      <h1>Kebijakan Privasi Almi</h1>
+      <p class="updated">Terakhir diperbarui: 12 Desember 2026</p>
+
+      <p>Almi ("kami") dirancang sebagai jurnal pencatatan keuangan pribadi yang tenang dan menghormati privasi Anda. Dokumen ini menjelaskan secara transparan data apa yang dikumpulkan, bagaimana data dilindungi, serta kendali penuh yang Anda miliki.</p>
+
+      <h2>1. Data yang Kami Kumpulkan</h2>
+      <ul>
+        <li><strong>Informasi Akun:</strong> Alamat email, nama tampilan, foto profil (opsional bila Anda mengunggah atau masuk melalui Google), dan identitas penyedia login.</li>
+        <li><strong>Catatan Keuangan Pribadi:</strong> Transaksi pengeluaran dan pemasukan, kategori, preset favorit, serta batas anggaran bulanan yang Anda masukkan sendiri.</li>
+        <li><strong>Informasi Perangkat Aktif:</strong> Nama perangkat umum (misalnya <em>iPhone · Aplikasi iOS</em> atau <em>Android · Almi</em>) dan waktu sinkronisasi terakhir agar Anda dapat melihat dan mencabut sesi perangkat dari Pengaturan.</li>
+      </ul>
+
+      <h2>2. Isolasi Data &amp; Perlindungan Privasi</h2>
+      <ul>
+        <li>Seluruh catatan keuangan Anda disimpan di database Supabase Postgres yang dilindungi <strong>Row Level Security (RLS)</strong>. Secara teknis di level basis data, hanya akun terautentikasi pemiliknya yang dapat membaca, mengubah, atau menghapus baris catatan tersebut.</li>
+        <li>Pengelola (Admin) aplikasi tidak menyediakan maupun memiliki layar untuk membaca isi catatan, kategori, atau nominal keuangan pengguna.</li>
+        <li>Kami tidak menayangkan iklan, tidak memasang pelacak perilaku pihak ketiga, dan tidak pernah menjual data Anda.</li>
+      </ul>
+
+      <h2>3. Penyimpanan Offline &amp; Pembersihan Saat Keluar</h2>
+      <p>Untuk memungkinkan pencatatan cepat tanpa koneksi internet, Almi menyimpan salinan lokal terisolasi di perangkat Anda (IndexedDB di Web/iOS dan SQLite Room di Android). Saat Anda menekan <strong>Keluar dari Akun</strong>, Almi secara otomatis menghapus salinan catatan keuangan dari perangkat tersebut.</p>
+
+      <h2>4. Hak Anda: Ekspor &amp; Hapus Akun Permanen</h2>
+      <ul>
+        <li><strong>Ekspor Data:</strong> Anda dapat mengunduh seluruh catatan Anda kapan saja dalam format JSON standar melalui menu Pengaturan.</li>
+        <li><strong>Hapus Akun Permanen:</strong> Anda dapat menghapus akun beserta seluruh transaksi, foto profil, dan sesi perangkat secara permanen langsung dari <em>Pengaturan &rarr; Hapus Akun Permanen</em>. Penghapusan bersifat segera dan tidak dapat dibatalkan.</li>
+      </ul>
+
+      <div class="note">
+        Pertanyaan terkait privasi atau permintaan bantuan akun dapat dikirimkan melalui halaman informasi pengembang Almi.
+      </div>
+    </article>
+  </div>
+</body>
+</html>

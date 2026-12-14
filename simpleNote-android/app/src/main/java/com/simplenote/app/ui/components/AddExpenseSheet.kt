@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,7 +25,6 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
@@ -99,7 +99,6 @@ fun AddExpenseSheet(
     var note by remember { mutableStateOf("") }
     var selectedDate by remember(initialDate) { mutableStateOf(initialDate ?: Date()) }
     var showDatePicker by remember { mutableStateOf(false) }
-    var showConfirmAddDialog by remember { mutableStateOf(false) }
 
     val hasOperator = hasMathOperator(amountString)
     val amountLong = evaluateMathExpression(amountString)
@@ -271,42 +270,53 @@ fun AddExpenseSheet(
                     items(modeBookmarks, key = { it.id }) { bm ->
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
+                                .heightIn(min = 44.dp)
+                                .clip(RoundedCornerShape(22.dp))
                                 .background(accentColor.copy(alpha = 0.08f))
-                                .border(1.dp, accentColor.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
-                                .clickable {
-                                    amountString = bm.amount.toString()
-                                    val foundCat = categories.find { it.id == bm.categoryId || it.name == bm.categoryName }
-                                    if (foundCat != null) {
-                                        selectedCategory = foundCat
-                                    }
-                                    note = bm.note
-                                }
-                                .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                .border(1.dp, accentColor.copy(alpha = 0.25f), RoundedCornerShape(22.dp)),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Star,
-                                contentDescription = null,
-                                tint = accentColor,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "${bm.title} • ${formatCompactRupiah(bm.amount)}",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = CharcoalInk
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Hapus Favorit",
-                                tint = StoneMuted,
+                            Row(
                                 modifier = Modifier
-                                    .size(14.dp)
-                                    .clickable { onDeleteBookmark(bm.id) }
-                            )
+                                    .heightIn(min = 44.dp)
+                                    .clickable {
+                                        amountString = bm.amount.toString()
+                                        val foundCat = categories.find { it.id == bm.categoryId || it.name == bm.categoryName }
+                                        if (foundCat != null) {
+                                            selectedCategory = foundCat
+                                        }
+                                        note = bm.note
+                                    }
+                                    .padding(start = 12.dp, end = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = null,
+                                    tint = accentColor,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "${bm.title} • ${formatCompactRupiah(bm.amount)}",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = CharcoalInk
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clickable { onDeleteBookmark(bm.id) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Hapus Favorit",
+                                    tint = StoneMuted,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
                         }
                     }
 
@@ -314,14 +324,15 @@ fun AddExpenseSheet(
                         item {
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .heightIn(min = 44.dp)
+                                    .clip(RoundedCornerShape(22.dp))
                                     .background(CardSurface)
-                                    .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                                    .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
                                     .clickable {
                                         val bmTitle = note.trim().ifBlank { selectedCategory.name }
                                         onSaveBookmark(bmTitle, amountLong, selectedCategory, note.trim(), mode)
                                     }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    .padding(horizontal = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
@@ -368,11 +379,12 @@ fun AddExpenseSheet(
 
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(22.dp))
                             .background(chipBg)
-                            .border(1.dp, if (isSelected) accentColor else BorderBeige, RoundedCornerShape(20.dp))
+                            .border(1.dp, if (isSelected) accentColor else BorderBeige, RoundedCornerShape(22.dp))
                             .clickable { selectedCategory = cat }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         AppIcon(
@@ -424,11 +436,14 @@ fun AddExpenseSheet(
                 accentColor = accentColor
             )
 
-            // Save Action Button
+            // Save Action Button (Direct 1-tap save without redundant confirm popup)
             Button(
                 onClick = {
                     if (isFormValid) {
-                        showConfirmAddDialog = true
+                        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+                        sdf.timeZone = TimeZone.getTimeZone("UTC")
+                        val isoTimestamp = sdf.format(selectedDate)
+                        onSaveExpense(amountLong, selectedCategory, note.trim(), isoTimestamp, mode)
                     }
                 },
                 enabled = isFormValid,
@@ -514,38 +529,5 @@ fun AddExpenseSheet(
                 )
             )
         }
-    }
-
-    if (showConfirmAddDialog) {
-        val typeLabel = if (isIncome) "pemasukan" else "pengeluaran"
-        val dialogTitle = if (isIncome) "Catat Pemasukan?" else "Catat Pengeluaran?"
-
-        AlertDialog(
-            onDismissRequest = { showConfirmAddDialog = false },
-            title = { Text(dialogTitle, fontWeight = FontWeight.Bold) },
-            text = {
-                val formattedAmt = java.text.NumberFormat.getCurrencyInstance(Locale("id", "ID")).apply {
-                    maximumFractionDigits = 0
-                }.format(amountLong).replace("Rp", "Rp ")
-                val dateSuffix = if (dateLabel != "Hari ini") " untuk $dateLabel" else ""
-                Text("Catat $typeLabel $formattedAmt untuk kategori \"${selectedCategory.name}\"$dateSuffix?")
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showConfirmAddDialog = false
-                    val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
-                    sdf.timeZone = TimeZone.getTimeZone("UTC")
-                    val isoTimestamp = sdf.format(selectedDate)
-                    onSaveExpense(amountLong, selectedCategory, note.trim(), isoTimestamp, mode)
-                }) {
-                    Text("Simpan", color = accentColor, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showConfirmAddDialog = false }) {
-                    Text("Batal", color = CharcoalInk)
-                }
-            }
-        )
     }
 }

@@ -1,15 +1,19 @@
-const CACHE_NAME = 'almi-v19';
+const CACHE_NAME = 'almi-v21';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
-  './style.css?v=19',
-  './app.js?v=19',
-  './manifest.json?v=19',
-  './icon.svg?v=19',
-  './icon-192.png?v=19',
-  './icon-512.png?v=19',
-  './apple-touch-icon.png?v=19',
-  './apple-touch-icon-precomposed.png?v=19'
+  './style.css?v=21',
+  './supabase-config.js?v=21',
+  './supabase-client.js?v=21',
+  './app.js?v=21',
+  './privacy.html',
+  './terms.html',
+  './manifest.json?v=21',
+  './icon.svg?v=20',
+  './icon-192.png?v=20',
+  './icon-512.png?v=20',
+  './apple-touch-icon.png?v=20',
+  './apple-touch-icon-precomposed.png?v=20'
 ];
 
 self.addEventListener('install', (event) => {
@@ -39,6 +43,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(event.request.url);
   if (url.pathname.startsWith('/api/')) return;
+  if (url.hostname.endsWith('.supabase.co') || url.hostname.endsWith('.googleusercontent.com')) return;
 
   const isNetworkFirst =
     event.request.mode === 'navigate' ||

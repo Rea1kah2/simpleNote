@@ -3,31 +3,33 @@ package com.simplenote.app.data.repository
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonObject
+import com.simplenote.app.data.local.AuthPreferences
 import com.simplenote.app.data.local.CategoryDao
 import com.simplenote.app.data.local.CloudPreferences
 import com.simplenote.app.data.local.ExpenseDao
+import com.simplenote.app.data.local.SimpleNoteDatabase
 import com.simplenote.app.data.model.BookmarkPreset
 import com.simplenote.app.data.model.BudgetConfig
 import com.simplenote.app.data.model.CategoryEntity
 import com.simplenote.app.data.model.ExpenseEntity
+import com.simplenote.app.data.remote.SupabaseClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
+
+data class SyncOutcome(
+    val revoked: Boolean = false,
+    val pulledCount: Int = 0,
+    val pushedCount: Int = 0
+)
 
 class ExpenseRepository(
     private val expenseDao: ExpenseDao,
     private val categoryDao: CategoryDao,
-    val cloudPreferences: CloudPreferences
+    val cloudPreferences: CloudPreferences,
+    val authPreferences: AuthPreferences,
+    val supabaseClient: SupabaseClient
 ) {
     val allExpenses: Flow<List<ExpenseEntity>> = expenseDao.getAllExpenses()
     val allCategories: Flow<List<CategoryEntity>> = categoryDao.getAllCategories()
@@ -37,77 +39,359 @@ class ExpenseRepository(
     private val gson: Gson = GsonBuilder().setPrettyPrinting().create()
 
     suspend fun insertExpense(expense: ExpenseEntity) = withContext(Dispatchers.IO) {
-        expenseDao.insertExpense(expense)
+        val nowIso = ExpenseEntity.nowUtcIso()
+        expenseDao.insertExpense(expense.copy(updatedAt = nowIso, deletedAt = null, isDirty = true))
     }
 
     suspend fun updateExpense(expense: ExpenseEntity) = withContext(Dispatchers.IO) {
-        expenseDao.updateExpense(expense)
+        val nowIso = ExpenseEntity.nowUtcIso()
+        expenseDao.updateExpense(expense.copy(updatedAt = nowIso, isDirty = true))
     }
 
     suspend fun deleteExpense(expense: ExpenseEntity) = withContext(Dispatchers.IO) {
-        expenseDao.deleteExpense(expense)
+        val nowIso = ExpenseEntity.nowUtcIso()
+        expenseDao.softDeleteExpense(expense.id, nowIso, nowIso)
     }
 
     suspend fun deleteAllExpenses() = withContext(Dispatchers.IO) {
-        expenseDao.deleteAllExpenses()
+        val nowIso = ExpenseEntity.nowUtcIso()
+        expenseDao.softDeleteAllExpenses(nowIso, nowIso)
+        runCatching { supabaseClient.softDeleteAllExpenses() }
     }
 
     suspend fun insertCategory(category: CategoryEntity) = withContext(Dispatchers.IO) {
-        categoryDao.insertCategory(category)
+        val nowIso = ExpenseEntity.nowUtcIso()
+        categoryDao.insertCategory(category.copy(updatedAt = nowIso, deletedAt = null, isDirty = true))
     }
 
     suspend fun deleteCategory(category: CategoryEntity) = withContext(Dispatchers.IO) {
-        categoryDao.deleteCategory(category)
+        val nowIso = ExpenseEntity.nowUtcIso()
+        categoryDao.softDeleteCategory(category.id, nowIso, nowIso)
+    }
+
+    suspend fun getActiveExpenseCount(): Int = withContext(Dispatchers.IO) {
+        expenseDao.getActiveExpenseCount()
+    }
+
+    suspend fun getDirtyCount(): Int = withContext(Dispatchers.IO) {
+        var cnt = expenseDao.getDirtyExpenses().size
+        cnt += categoryDao.getDirtyCategories().size
+        cnt += cloudPreferences.getBookmarks().count { it.isDirty }
+        cnt += authPreferences.getBookmarkTombstones().count { it.isDirty }
+        if (cloudPreferences.getBudgetConfig().isDirty) cnt += 1
+        cnt
     }
 
     suspend fun ensureDefaultCategories() = withContext(Dispatchers.IO) {
-        val current = categoryDao.getAllCategories().first()
+        val current = categoryDao.getAllActiveCategoriesOnce()
         if (current.isEmpty()) {
-            val defaults = com.simplenote.app.data.local.SimpleNoteDatabase.DEFAULT_CATEGORIES +
-                    com.simplenote.app.data.local.SimpleNoteDatabase.DEFAULT_INCOME_CATEGORIES
+            val defaults = SimpleNoteDatabase.DEFAULT_CATEGORIES + SimpleNoteDatabase.DEFAULT_INCOME_CATEGORIES
             categoryDao.insertAll(defaults)
         } else {
             val hasIncome = current.any { it.type == "income" }
             if (!hasIncome) {
-                categoryDao.insertAll(com.simplenote.app.data.local.SimpleNoteDatabase.DEFAULT_INCOME_CATEGORIES)
+                categoryDao.insertAll(SimpleNoteDatabase.DEFAULT_INCOME_CATEGORIES)
             }
         }
     }
 
-    // MARK: - JSON Export & Import
+    // =========================================================================
+    // LEGACY DATA MIGRATION & CROSS-USER WIPE
+    // =========================================================================
+    suspend fun detectUnclaimedLegacyRecordCount(): Int = withContext(Dispatchers.IO) {
+        if (!authPreferences.ownerUserId.isNullOrBlank()) return@withContext 0
+        expenseDao.getActiveExpenseCount()
+    }
+
+    suspend fun claimLegacyDataForUser(uid: String) = withContext(Dispatchers.IO) {
+        val nowIso = ExpenseEntity.nowUtcIso()
+        expenseDao.markAllActiveDirty(nowIso)
+        categoryDao.markAllActiveDirty(nowIso)
+        val bms = cloudPreferences.getBookmarks().map { it.copy(updatedAt = nowIso, isDirty = true) }
+        cloudPreferences.saveBookmarks(bms)
+        val budget = cloudPreferences.getBudgetConfig()
+        if (budget.monthlyTotalBudget > 0L || budget.categoryBudgets.isNotEmpty()) {
+            cloudPreferences.saveBudgetConfig(budget.copy(updatedAt = nowIso, isDirty = true))
+        }
+        authPreferences.ownerUserId = uid
+    }
+
+    suspend fun wipeLocalFinancialData(clearSession: Boolean, clearAppLock: Boolean) = withContext(Dispatchers.IO) {
+        expenseDao.hardWipeAllExpenses()
+        categoryDao.hardWipeAllCategories()
+        cloudPreferences.saveBookmarks(CloudPreferences.DEFAULT_BOOKMARKS)
+        cloudPreferences.saveBudgetConfig(BudgetConfig())
+        cloudPreferences.lastSyncStatus = ""
+        cloudPreferences.lastSyncTime = 0L
+        if (clearSession) {
+            authPreferences.clearUserScopedData(clearAppLock = clearAppLock)
+        } else {
+            authPreferences.lastSyncCursor = null
+            authPreferences.saveBookmarkTombstones(emptyList())
+        }
+        ensureDefaultCategories()
+    }
+
+    // =========================================================================
+    // SUPABASE OFFLINE-FIRST DELTA SYNC (LWW + Soft-Delete Tombstones)
+    // =========================================================================
+    suspend fun syncWithSupabase(): Result<SyncOutcome> = withContext(Dispatchers.IO) {
+        val session = authPreferences.getSession() ?: return@withContext Result.failure(Exception("Belum masuk."))
+        val uid = session.user.id
+
+        try {
+            // 1. Device heartbeat & revocation check
+            val revoked = supabaseClient.heartbeatDeviceSession()
+            if (revoked) {
+                return@withContext Result.success(SyncOutcome(revoked = true))
+            }
+
+            var pushed = 0
+            var pulled = 0
+
+            // 2. Push dirty expenses
+            val dirtyExpenses = expenseDao.getDirtyExpenses()
+            if (dirtyExpenses.isNotEmpty()) {
+                val rows = dirtyExpenses.map { e ->
+                    mapOf(
+                        "id" to e.id,
+                        "user_id" to uid,
+                        "amount" to e.amount,
+                        "note" to e.note,
+                        "timestamp" to e.timestamp,
+                        "category_id" to e.categoryId,
+                        "category_name" to e.categoryName,
+                        "category_icon" to e.categoryIcon,
+                        "type" to e.type.ifBlank { "expense" },
+                        "updated_at" to (e.updatedAt ?: ExpenseEntity.nowUtcIso()),
+                        "deleted_at" to e.deletedAt
+                    )
+                }
+                val pushRes = supabaseClient.upsertTable("expenses", rows)
+                if (pushRes.isFailure) return@withContext Result.failure(pushRes.exceptionOrNull()!!)
+                expenseDao.markExpensesSynced(dirtyExpenses.map { it.id })
+                pushed += dirtyExpenses.size
+            }
+
+            // 3. Push dirty categories
+            val dirtyCats = categoryDao.getDirtyCategories()
+            if (dirtyCats.isNotEmpty()) {
+                val rows = dirtyCats.map { c ->
+                    mapOf(
+                        "id" to c.id,
+                        "user_id" to uid,
+                        "name" to c.name,
+                        "icon" to c.icon,
+                        "is_default" to c.isDefault,
+                        "type" to c.type.ifBlank { "expense" },
+                        "updated_at" to (c.updatedAt ?: ExpenseEntity.nowUtcIso()),
+                        "deleted_at" to c.deletedAt
+                    )
+                }
+                val pushRes = supabaseClient.upsertTable("categories", rows)
+                if (pushRes.isFailure) return@withContext Result.failure(pushRes.exceptionOrNull()!!)
+                categoryDao.markCategoriesSynced(dirtyCats.map { it.id })
+                pushed += dirtyCats.size
+            }
+
+            // 4. Push dirty bookmarks + tombstones
+            val activeBookmarks = cloudPreferences.getBookmarks()
+            val bmTombs = authPreferences.getBookmarkTombstones()
+            val dirtyBookmarks = activeBookmarks.filter { it.isDirty } + bmTombs.filter { it.isDirty }
+            if (dirtyBookmarks.isNotEmpty()) {
+                val rows = dirtyBookmarks.map { b ->
+                    mapOf(
+                        "id" to b.id,
+                        "user_id" to uid,
+                        "title" to b.title,
+                        "amount" to b.amount,
+                        "category_id" to b.categoryId,
+                        "category_name" to b.categoryName,
+                        "category_icon" to b.categoryIcon,
+                        "note" to b.note,
+                        "type" to b.type.ifBlank { "expense" },
+                        "updated_at" to (b.updatedAt ?: ExpenseEntity.nowUtcIso()),
+                        "deleted_at" to b.deletedAt
+                    )
+                }
+                val pushRes = supabaseClient.upsertTable("bookmarks", rows)
+                if (pushRes.isFailure) return@withContext Result.failure(pushRes.exceptionOrNull()!!)
+                cloudPreferences.saveBookmarks(activeBookmarks.map { it.copy(isDirty = false) })
+                authPreferences.saveBookmarkTombstones(bmTombs.map { it.copy(isDirty = false) })
+                pushed += dirtyBookmarks.size
+            }
+
+            // 5. Push dirty budget
+            val localBudget = cloudPreferences.getBudgetConfig()
+            if (localBudget.isDirty) {
+                val bUpdated = localBudget.updatedAt ?: ExpenseEntity.nowUtcIso()
+                val pushRes = supabaseClient.upsertTable(
+                    "user_budgets",
+                    listOf(
+                        mapOf(
+                            "user_id" to uid,
+                            "monthly_total_budget" to localBudget.monthlyTotalBudget,
+                            "category_budgets" to localBudget.categoryBudgets,
+                            "updated_at" to bUpdated
+                        )
+                    )
+                )
+                if (pushRes.isFailure) return@withContext Result.failure(pushRes.exceptionOrNull()!!)
+                cloudPreferences.saveBudgetConfig(localBudget.copy(updatedAt = bUpdated, isDirty = false))
+                pushed += 1
+            }
+
+            // 6. Pull delta updates since lastSyncCursor
+            val cursor = authPreferences.lastSyncCursor
+            val allUpdatedTs = mutableListOf<String>()
+
+            val remExp = supabaseClient.pullDelta("expenses", cursor).getOrThrow()
+            remExp.forEach { obj ->
+                val id = obj.get("id")?.asString ?: return@forEach
+                val remoteUpdated = obj.get("updated_at")?.takeIf { !it.isJsonNull }?.asString ?: ExpenseEntity.nowUtcIso()
+                allUpdatedTs.add(remoteUpdated)
+                val existing = expenseDao.getExpenseById(id)
+                if (existing != null && existing.isDirty && (existing.updatedAt.orEmpty() > remoteUpdated)) return@forEach
+                val entity = ExpenseEntity(
+                    id = id,
+                    amount = obj.get("amount")?.asLong ?: 0L,
+                    note = obj.get("note")?.takeIf { !it.isJsonNull }?.asString.orEmpty(),
+                    timestamp = obj.get("timestamp")?.asString ?: remoteUpdated,
+                    categoryId = obj.get("category_id")?.asString ?: "cat_other",
+                    categoryName = obj.get("category_name")?.asString ?: "Lainnya",
+                    categoryIcon = obj.get("category_icon")?.takeIf { !it.isJsonNull }?.asString ?: "sparkles",
+                    updatedAt = remoteUpdated,
+                    type = obj.get("type")?.takeIf { !it.isJsonNull }?.asString ?: "expense",
+                    deletedAt = obj.get("deleted_at")?.takeIf { !it.isJsonNull }?.asString,
+                    isDirty = false
+                )
+                expenseDao.insertExpense(entity)
+                pulled += 1
+            }
+
+            val remCat = supabaseClient.pullDelta("categories", cursor).getOrThrow()
+            remCat.forEach { obj ->
+                val id = obj.get("id")?.asString ?: return@forEach
+                val remoteUpdated = obj.get("updated_at")?.takeIf { !it.isJsonNull }?.asString ?: ExpenseEntity.nowUtcIso()
+                allUpdatedTs.add(remoteUpdated)
+                val existing = categoryDao.getCategoryById(id)
+                if (existing != null && existing.isDirty && (existing.updatedAt.orEmpty() > remoteUpdated)) return@forEach
+                categoryDao.insertCategory(
+                    CategoryEntity(
+                        id = id,
+                        name = obj.get("name")?.asString ?: "Kategori",
+                        icon = obj.get("icon")?.takeIf { !it.isJsonNull }?.asString ?: "sparkles",
+                        isDefault = obj.get("is_default")?.takeIf { !it.isJsonNull }?.asBoolean ?: false,
+                        type = obj.get("type")?.takeIf { !it.isJsonNull }?.asString ?: "expense",
+                        updatedAt = remoteUpdated,
+                        deletedAt = obj.get("deleted_at")?.takeIf { !it.isJsonNull }?.asString,
+                        isDirty = false
+                    )
+                )
+                pulled += 1
+            }
+
+            val remBm = supabaseClient.pullDelta("bookmarks", cursor).getOrThrow()
+            if (remBm.isNotEmpty()) {
+                val bmMap = cloudPreferences.getBookmarks().associateBy { it.id }.toMutableMap()
+                remBm.forEach { obj ->
+                    val id = obj.get("id")?.asString ?: return@forEach
+                    val remoteUpdated = obj.get("updated_at")?.takeIf { !it.isJsonNull }?.asString ?: ExpenseEntity.nowUtcIso()
+                    allUpdatedTs.add(remoteUpdated)
+                    val deletedAt = obj.get("deleted_at")?.takeIf { !it.isJsonNull }?.asString
+                    if (deletedAt != null) {
+                        bmMap.remove(id)
+                    } else {
+                        bmMap[id] = BookmarkPreset(
+                            id = id,
+                            title = obj.get("title")?.asString ?: "Favorit",
+                            amount = obj.get("amount")?.asLong ?: 0L,
+                            categoryId = obj.get("category_id")?.asString ?: "cat_other",
+                            categoryName = obj.get("category_name")?.asString ?: "Lainnya",
+                            categoryIcon = obj.get("category_icon")?.takeIf { !it.isJsonNull }?.asString ?: "sparkles",
+                            note = obj.get("note")?.takeIf { !it.isJsonNull }?.asString.orEmpty(),
+                            type = obj.get("type")?.takeIf { !it.isJsonNull }?.asString ?: "expense",
+                            updatedAt = remoteUpdated,
+                            deletedAt = null,
+                            isDirty = false
+                        )
+                    }
+                    pulled += 1
+                }
+                cloudPreferences.saveBookmarks(bmMap.values.toList())
+            }
+
+            val remBud = supabaseClient.pullDelta("user_budgets", cursor).getOrThrow()
+            remBud.lastOrNull()?.let { obj ->
+                val remoteUpdated = obj.get("updated_at")?.takeIf { !it.isJsonNull }?.asString ?: ExpenseEntity.nowUtcIso()
+                allUpdatedTs.add(remoteUpdated)
+                val curr = cloudPreferences.getBudgetConfig()
+                if (!curr.isDirty && remoteUpdated >= curr.updatedAt.orEmpty()) {
+                    val catMap = mutableMapOf<String, Long>()
+                    obj.getAsJsonObject("category_budgets")?.entrySet()?.forEach { (k, v) ->
+                        catMap[k] = v.asLong
+                    }
+                    cloudPreferences.saveBudgetConfig(
+                        BudgetConfig(
+                            monthlyTotalBudget = obj.get("monthly_total_budget")?.asLong ?: 0L,
+                            categoryBudgets = catMap,
+                            updatedAt = remoteUpdated,
+                            isDirty = false
+                        )
+                    )
+                    pulled += 1
+                }
+            }
+
+            val nextCursor = allUpdatedTs.maxOrNull() ?: cursor ?: ExpenseEntity.nowUtcIso()
+            authPreferences.lastSyncCursor = nextCursor
+            cloudPreferences.lastSyncTime = System.currentTimeMillis()
+            cloudPreferences.lastSyncStatus = "Tersinkron"
+            ensureDefaultCategories()
+
+            Result.success(SyncOutcome(revoked = false, pulledCount = pulled, pushedCount = pushed))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // =========================================================================
+    // JSON EXPORT & IMPORT (Compatible with Web/iOS Almi 2.0)
+    // =========================================================================
     suspend fun exportBackupJson(): String = withContext(Dispatchers.IO) {
         val expensesList = allExpenses.first()
         val categoriesList = allCategories.first()
-
-        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
-        sdf.timeZone = TimeZone.getTimeZone("UTC")
-        val nowIso = sdf.format(Date())
-
         val payload = mapOf(
+            "app" to "Almi",
+            "version" to "2.0.0",
             "expenses" to expensesList,
             "categories" to categoriesList,
             "bookmarks" to cloudPreferences.getBookmarks(),
             "budgets" to cloudPreferences.getBudgetConfig(),
-            "lastUpdated" to nowIso
+            "lastUpdated" to ExpenseEntity.nowUtcIso()
         )
         gson.toJson(payload)
     }
 
     suspend fun importBackupJson(jsonString: String): Result<Int> = withContext(Dispatchers.IO) {
         try {
+            val nowIso = ExpenseEntity.nowUtcIso()
             val jsonObject = gson.fromJson(jsonString, JsonObject::class.java)
-
             val expensesType = object : com.google.gson.reflect.TypeToken<List<ExpenseEntity>>() {}.type
             val importedExpenses: List<ExpenseEntity>? = gson.fromJson(jsonObject.get("expenses"), expensesType)
 
-            var importedCategories: List<CategoryEntity>? = null
             if (jsonObject.has("categories")) {
                 val categoriesType = object : com.google.gson.reflect.TypeToken<List<CategoryEntity>>() {}.type
-                importedCategories = gson.fromJson(jsonObject.get("categories"), categoriesType)
+                val importedCategories: List<CategoryEntity>? = gson.fromJson(jsonObject.get("categories"), categoriesType)
                 if (!importedCategories.isNullOrEmpty()) {
                     val sanitizedCats = importedCategories.map { cat ->
                         val safeType: String? = cat.type
-                        if (safeType.isNullOrBlank()) cat.copy(type = "expense") else cat
+                        cat.copy(
+                            type = if (safeType.isNullOrBlank()) "expense" else safeType,
+                            updatedAt = nowIso,
+                            deletedAt = null,
+                            isDirty = true
+                        )
                     }
                     categoryDao.insertAll(sanitizedCats)
                 }
@@ -122,7 +406,10 @@ class ExpenseRepository(
                         val safeNote: String? = bm.note
                         bm.copy(
                             type = if (safeType.isNullOrBlank()) "expense" else safeType,
-                            note = safeNote ?: ""
+                            note = safeNote ?: "",
+                            updatedAt = nowIso,
+                            deletedAt = null,
+                            isDirty = true
                         )
                     }
                     cloudPreferences.saveBookmarks(sanitizedBm)
@@ -133,7 +420,13 @@ class ExpenseRepository(
                 val importedBudget: BudgetConfig? = gson.fromJson(jsonObject.get("budgets"), BudgetConfig::class.java)
                 if (importedBudget != null) {
                     val safeMap: Map<String, Long>? = importedBudget.categoryBudgets
-                    cloudPreferences.saveBudgetConfig(importedBudget.copy(categoryBudgets = safeMap ?: emptyMap()))
+                    cloudPreferences.saveBudgetConfig(
+                        importedBudget.copy(
+                            categoryBudgets = safeMap ?: emptyMap(),
+                            updatedAt = nowIso,
+                            isDirty = true
+                        )
+                    )
                 }
             }
 
@@ -143,7 +436,12 @@ class ExpenseRepository(
 
             val sanitizedExpenses = importedExpenses.map { exp ->
                 val safeType: String? = exp.type
-                if (safeType.isNullOrBlank()) exp.copy(type = "expense") else exp
+                exp.copy(
+                    type = if (safeType.isNullOrBlank()) "expense" else safeType,
+                    updatedAt = nowIso,
+                    deletedAt = null,
+                    isDirty = true
+                )
             }
 
             expenseDao.insertAll(sanitizedExpenses)
@@ -151,184 +449,5 @@ class ExpenseRepository(
         } catch (e: Exception) {
             Result.failure(e)
         }
-    }
-
-    // MARK: - Smart Cloud & Server Sync
-    fun sanitizeEndpoint(serverAddress: String): String {
-        var trimmed = serverAddress.trim().trimEnd('/')
-        if (trimmed.isEmpty()) return ""
-        if (trimmed.endsWith("/api/data")) return trimmed
-
-        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
-            trimmed = if (trimmed.contains(".vercel.app") || (!trimmed.contains(":") && trimmed.contains("."))) {
-                "https://$trimmed"
-            } else {
-                "http://$trimmed"
-            }
-        }
-        return "$trimmed/api/data"
-    }
-
-    suspend fun testServerConnection(serverAddress: String): Result<String> = withContext(Dispatchers.IO) {
-        try {
-            val endpoint = sanitizeEndpoint(serverAddress)
-            if (endpoint.isEmpty()) return@withContext Result.failure(Exception("Alamat URL tidak boleh kosong"))
-
-            val pingUrl = if (endpoint.contains("?")) "$endpoint&ping=true" else "$endpoint?ping=true"
-            val url = URL(pingUrl)
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "GET"
-            conn.connectTimeout = 6000
-            conn.readTimeout = 6000
-
-            val code = conn.responseCode
-            if (code in 200..299) {
-                val backend = conn.getHeaderField("X-Storage-Backend") ?: "Online"
-                Result.success("Terhubung ($backend)")
-            } else {
-                Result.failure(Exception("HTTP Error $code"))
-            }
-        } catch (e: Exception) {
-            Result.failure(Exception(e.localizedMessage ?: "Gagal menghubungi server cloud"))
-        }
-    }
-
-    suspend fun syncWithLocalServer(serverIpPort: String): Result<String> = withContext(Dispatchers.IO) {
-        try {
-            val endpoint = sanitizeEndpoint(serverIpPort)
-            if (endpoint.isEmpty()) return@withContext Result.failure(Exception("Alamat URL kosong"))
-
-            val url = URL(endpoint)
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "GET"
-            conn.connectTimeout = 6000
-            conn.readTimeout = 6000
-
-            if (conn.responseCode in 200..299) {
-                val reader = BufferedReader(InputStreamReader(conn.inputStream))
-                val response = reader.readText()
-                reader.close()
-
-                val jsonObject = gson.fromJson(response, JsonObject::class.java)
-                val expensesType = object : com.google.gson.reflect.TypeToken<List<ExpenseEntity>>() {}.type
-                val rawServerExpenses: List<ExpenseEntity> = gson.fromJson(jsonObject.get("expenses"), expensesType) ?: emptyList()
-                val serverExpenses = rawServerExpenses.map { exp ->
-                    if (exp.type.isNullOrBlank()) exp.copy(type = "expense") else exp
-                }
-
-                val localExpenses = allExpenses.first()
-                if (serverExpenses.isEmpty() && localExpenses.isNotEmpty()) {
-                    // Push to server
-                    pushDataToServer(endpoint, localExpenses, allCategories.first())
-                    cloudPreferences.lastSyncTime = System.currentTimeMillis()
-                    cloudPreferences.lastSyncStatus = "Sukses (${localExpenses.size} diunggah)"
-                    Result.success("Tersinkron: ${localExpenses.size} catatan diunggah ke cloud")
-                } else {
-                    // Merge local and server
-                    if (serverExpenses.isNotEmpty()) {
-                        expenseDao.insertAll(serverExpenses)
-                    }
-                    if (jsonObject.has("categories")) {
-                        val categoriesType = object : com.google.gson.reflect.TypeToken<List<CategoryEntity>>() {}.type
-                        val serverCats: List<CategoryEntity>? = gson.fromJson(jsonObject.get("categories"), categoriesType)
-                        if (!serverCats.isNullOrEmpty()) {
-                            val sanitizedCats = serverCats.map { cat ->
-                                val safeType: String? = cat.type
-                                if (safeType.isNullOrBlank()) cat.copy(type = "expense") else cat
-                            }
-                            categoryDao.insertAll(sanitizedCats)
-                        }
-                    }
-
-                    // Merge optional bookmarks from server
-                    var localExtrasNeedPush = false
-                    if (jsonObject.has("bookmarks") && !jsonObject.get("bookmarks").isJsonNull) {
-                        val bmType = object : com.google.gson.reflect.TypeToken<List<BookmarkPreset>>() {}.type
-                        val serverBookmarks: List<BookmarkPreset>? = gson.fromJson(jsonObject.get("bookmarks"), bmType)
-                        if (!serverBookmarks.isNullOrEmpty()) {
-                            val localBookmarks = cloudPreferences.getBookmarks()
-                            val mergedMap = linkedMapOf<String, BookmarkPreset>()
-                            localBookmarks.forEach { mergedMap[it.id] = it }
-                            serverBookmarks.forEach { rawBm ->
-                                val safeType: String? = rawBm.type
-                                val safeNote: String? = rawBm.note
-                                mergedMap[rawBm.id] = rawBm.copy(
-                                    type = if (safeType.isNullOrBlank()) "expense" else safeType,
-                                    note = safeNote ?: ""
-                                )
-                            }
-                            val mergedList = mergedMap.values.toList()
-                            cloudPreferences.saveBookmarks(mergedList)
-                            if (mergedList.size > serverBookmarks.size) localExtrasNeedPush = true
-                        }
-                    }
-
-                    // Sync optional budget config from server if local is not yet configured
-                    if (jsonObject.has("budgets") && !jsonObject.get("budgets").isJsonNull) {
-                        val serverBudget: BudgetConfig? = gson.fromJson(jsonObject.get("budgets"), BudgetConfig::class.java)
-                        val localBudget = cloudPreferences.getBudgetConfig()
-                        val isLocalEmpty = localBudget.monthlyTotalBudget == 0L && localBudget.categoryBudgets.isEmpty()
-                        if (serverBudget != null && isLocalEmpty) {
-                            val safeMap: Map<String, Long>? = serverBudget.categoryBudgets
-                            cloudPreferences.saveBudgetConfig(serverBudget.copy(categoryBudgets = safeMap ?: emptyMap()))
-                        } else if (!isLocalEmpty && serverBudget == null) {
-                            localExtrasNeedPush = true
-                        }
-                    }
-
-                    // If local had items not yet on server, push merged union to server
-                    val mergedExpenses = allExpenses.first()
-                    if (mergedExpenses.size > serverExpenses.size || localExtrasNeedPush) {
-                        pushDataToServer(endpoint, mergedExpenses, allCategories.first())
-                    }
-
-                    cloudPreferences.lastSyncTime = System.currentTimeMillis()
-                    cloudPreferences.lastSyncStatus = "Sukses (${mergedExpenses.size} transaksi)"
-                    Result.success("Tersinkron: ${mergedExpenses.size} transaksi aktif")
-                }
-            } else {
-                Result.failure(Exception("HTTP error: ${conn.responseCode}"))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun pushCurrentStateToServer(serverIpPort: String): Result<Unit> = withContext(Dispatchers.IO) {
-        try {
-            val endpoint = sanitizeEndpoint(serverIpPort)
-            if (endpoint.isEmpty()) return@withContext Result.failure(Exception("URL kosong"))
-            pushDataToServer(endpoint, allExpenses.first(), allCategories.first())
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    private fun pushDataToServer(endpoint: String, expenses: List<ExpenseEntity>, categories: List<CategoryEntity>) {
-        val url = URL(endpoint)
-        val conn = url.openConnection() as HttpURLConnection
-        conn.requestMethod = "POST"
-        conn.setRequestProperty("Content-Type", "application/json")
-        conn.doOutput = true
-        conn.connectTimeout = 6000
-        conn.readTimeout = 6000
-
-        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
-        sdf.timeZone = TimeZone.getTimeZone("UTC")
-        val nowIso = sdf.format(Date())
-
-        val payload = mapOf(
-            "expenses" to expenses,
-            "categories" to categories,
-            "bookmarks" to cloudPreferences.getBookmarks(),
-            "budgets" to cloudPreferences.getBudgetConfig(),
-            "lastUpdated" to nowIso
-        )
-        val writer = OutputStreamWriter(conn.outputStream)
-        writer.write(gson.toJson(payload))
-        writer.flush()
-        writer.close()
-        conn.responseCode
     }
 }

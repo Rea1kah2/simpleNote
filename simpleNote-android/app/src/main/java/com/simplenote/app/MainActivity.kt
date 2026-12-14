@@ -1,7 +1,8 @@
 package com.simplenote.app
 
+import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
@@ -11,11 +12,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BarChart
@@ -29,6 +34,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,15 +45,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.fragment.app.FragmentActivity
 import com.simplenote.app.ui.components.AddExpenseSheet
+import com.simplenote.app.ui.components.AppLockScreen
 import com.simplenote.app.ui.components.BottomFloatingToastCard
+import com.simplenote.app.ui.components.BudgetManagerDialog
 import com.simplenote.app.ui.components.CategoryManagerDialog
 import com.simplenote.app.ui.components.EditExpenseSheet
+import com.simplenote.app.ui.components.LegacyMigrationDialog
+import com.simplenote.app.ui.screens.auth.AuthScreen
+import com.simplenote.app.ui.screens.auth.openCustomTab
 import com.simplenote.app.ui.screens.history.HistoryScreen
 import com.simplenote.app.ui.screens.income.IncomeScreen
+import com.simplenote.app.ui.screens.settings.ProfileAvatarCircle
 import com.simplenote.app.ui.screens.settings.SettingsScreen
 import com.simplenote.app.ui.screens.stats.StatsScreen
 import com.simplenote.app.ui.screens.today.TodayScreen
@@ -56,11 +70,14 @@ import com.simplenote.app.ui.theme.CardSurface
 import com.simplenote.app.ui.theme.CharcoalInk
 import com.simplenote.app.ui.theme.EmeraldLight
 import com.simplenote.app.ui.theme.EmeraldPrimary
+import com.simplenote.app.ui.theme.InfoAmber
 import com.simplenote.app.ui.theme.PaperBackground
 import com.simplenote.app.ui.theme.SimpleNoteTheme
 import com.simplenote.app.ui.theme.StoneMuted
+import com.simplenote.app.ui.theme.SuccessGreen
 import com.simplenote.app.ui.theme.TerracottaLight
 import com.simplenote.app.ui.theme.TerracottaPrimary
+import com.simplenote.app.viewmodel.AppLockFlowMode
 import com.simplenote.app.viewmodel.MainViewModel
 import com.simplenote.app.viewmodel.MainViewModelFactory
 
@@ -75,24 +92,121 @@ enum class AppTab(val title: String, val icon: ImageVector) {
     SETTINGS("Pengaturan", Icons.Outlined.Settings)
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private val viewModel: MainViewModel by viewModels {
         MainViewModelFactory((application as SimpleNoteApplication).repository)
     }
 
+    private var pausedAtMs: Long = 0L
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        intent?.data?.let { uri ->
+            if (uri.scheme == "almi") viewModel.handleAuthDeepLink(uri)
+        }
         setContent {
-            SimpleNoteTheme {
-                SimpleNoteApp(viewModel = viewModel)
+            val themeMode by viewModel.themeMode.collectAsState()
+            val hasPinLock by viewModel.hasPinLock.collectAsState()
+
+            LaunchedEffect(hasPinLock) {
+                if (hasPinLock) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+
+            SimpleNoteTheme(themeMode = themeMode) {
+                AlmiRoot(viewModel = viewModel)
             }
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.data?.let { uri ->
+            if (uri.scheme == "almi") viewModel.handleAuthDeepLink(uri)
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        pausedAtMs = System.currentTimeMillis()
+    }
+
     override fun onResume() {
         super.onResume()
-        viewModel.triggerBackgroundAutoSync()
+        if (pausedAtMs > 0L && System.currentTimeMillis() - pausedAtMs > 15_000L) {
+            viewModel.triggerUnlockIfLocked()
+        }
+        viewModel.syncNow(isSilent = true)
+    }
+}
+
+@Composable
+fun AlmiRoot(viewModel: MainViewModel) {
+    val context = LocalContext.current
+    val authSession by viewModel.authSession.collectAsState()
+    val isRecoveryMode by viewModel.isRecoveryMode.collectAsState()
+    val authLoading by viewModel.authLoading.collectAsState()
+    val authError by viewModel.authError.collectAsState()
+    val authInfo by viewModel.authInfo.collectAsState()
+    val pendingVerifyEmail by viewModel.pendingVerifyEmail.collectAsState()
+    val appLockFlow by viewModel.appLockFlow.collectAsState()
+    val isBiometricEnabled by viewModel.isBiometricEnabled.collectAsState()
+    val toastMessage by viewModel.toast.collectAsState()
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (authSession == null || isRecoveryMode) {
+            AuthScreen(
+                isLiveSupabase = viewModel.isLiveSupabaseMode,
+                isLoading = authLoading,
+                isRecoveryMode = isRecoveryMode,
+                pendingVerifyEmail = pendingVerifyEmail,
+                errorMessage = authError,
+                infoMessage = authInfo,
+                onClearMessages = { viewModel.clearAuthMessages() },
+                onGoogleClick = {
+                    val oauthUrl = viewModel.buildGoogleOAuthUrl()
+                    if (oauthUrl != null) {
+                        openCustomTab(context, oauthUrl)
+                    } else {
+                        viewModel.signInWithGoogleDemo()
+                    }
+                },
+                onSignInEmail = { email, pw -> viewModel.signInWithPassword(email, pw) },
+                onSignUpEmail = { email, pw, name -> viewModel.signUp(email, pw, name) },
+                onForgotPassword = { email -> viewModel.sendPasswordReset(email) },
+                onCompleteRecovery = { newPw -> viewModel.completePasswordRecovery(newPw) },
+                onResendVerify = { viewModel.resendVerificationEmail() },
+                onDoneVerify = { viewModel.clearPendingVerify() }
+            )
+
+            BottomFloatingToastCard(
+                toast = toastMessage,
+                onDismiss = { viewModel.dismissToast() },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 8.dp)
+            )
+        } else {
+            SimpleNoteApp(viewModel = viewModel)
+        }
+
+        if (appLockFlow != AppLockFlowMode.NONE) {
+            AppLockScreen(
+                mode = appLockFlow,
+                biometricEnabled = isBiometricEnabled,
+                onVerifyPin = { viewModel.verifyPin(it) },
+                onSaveNewPin = { viewModel.saveNewPin(it) },
+                onDisablePin = { viewModel.disablePinLock() },
+                onUnlocked = { viewModel.onAppUnlocked() },
+                onCancel = { viewModel.dismissAppLockOverlay() }
+            )
+        }
     }
 }
 
@@ -103,15 +217,30 @@ fun SimpleNoteApp(viewModel: MainViewModel) {
 
     val expenses by viewModel.expenses.collectAsState()
     val categories by viewModel.categories.collectAsState()
+    val expenseCategories by viewModel.expenseCategories.collectAsState()
+    val incomeCategories by viewModel.incomeCategories.collectAsState()
     val bookmarks by viewModel.bookmarks.collectAsState()
     val budgetConfig by viewModel.budgetConfig.collectAsState()
     val toastMessage by viewModel.toast.collectAsState()
     val isAddSheetOpen by viewModel.isAddSheetOpen.collectAsState()
     val editingExpense by viewModel.editingExpense.collectAsState()
     val isCategoryManagerOpen by viewModel.isCategoryManagerOpen.collectAsState()
-    val cloudUrl by viewModel.cloudUrl.collectAsState()
-    val isAutoSyncEnabled by viewModel.isAutoSyncEnabled.collectAsState()
-    val lastSyncStatus by viewModel.lastSyncStatus.collectAsState()
+    val isBudgetManagerOpen by viewModel.isBudgetManagerOpen.collectAsState()
+    val userProfile by viewModel.userProfile.collectAsState()
+    val syncState by viewModel.syncState.collectAsState()
+    val dirtyCount by viewModel.dirtyCount.collectAsState()
+    val themeMode by viewModel.themeMode.collectAsState()
+    val hasPinLock by viewModel.hasPinLock.collectAsState()
+    val isBiometricEnabled by viewModel.isBiometricEnabled.collectAsState()
+    val deviceSessions by viewModel.deviceSessions.collectAsState()
+    val adminStats by viewModel.adminStats.collectAsState()
+    val legacyRecordCount by viewModel.legacyRecordCount.collectAsState()
+
+    val syncDotColor = when (syncState) {
+        "synced" -> SuccessGreen
+        "offline" -> StoneMuted
+        else -> InfoAmber
+    }
 
     Scaffold(
         containerColor = PaperBackground,
@@ -125,19 +254,45 @@ fun SimpleNoteApp(viewModel: MainViewModel) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = "Almi",
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = CharcoalInk,
-                        letterSpacing = (-0.5).sp
-                    )
+                    // Left: 28dp circular avatar + 7dp sync dot (44dp tap target) + Almi title
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .clickable { currentTab = AppTab.SETTINGS },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ProfileAvatarCircle(
+                                avatarUrl = userProfile?.avatarUrl,
+                                displayName = userProfile?.displayName ?: "Almi",
+                                sizeDp = 28
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(6.dp)
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(syncDotColor)
+                                    .border(1.5.dp, PaperBackground, CircleShape)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Almi",
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = CharcoalInk,
+                            letterSpacing = (-0.4).sp
+                        )
+                    }
 
-                    // Global Switcher Pill: [ Pengeluaran | Pemasukan ]
+                    // Right: Global Switcher Pill [ Pengeluaran | Pemasukan ]
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(20.dp))
@@ -152,7 +307,7 @@ fun SimpleNoteApp(viewModel: MainViewModel) {
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(if (isExpense) TerracottaPrimary else Color.Transparent)
                                 .clickable { currentSection = AppSection.EXPENSE }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -169,7 +324,7 @@ fun SimpleNoteApp(viewModel: MainViewModel) {
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(if (isIncome) EmeraldPrimary else Color.Transparent)
                                 .clickable { currentSection = AppSection.INCOME }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -185,7 +340,7 @@ fun SimpleNoteApp(viewModel: MainViewModel) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(1.dp)
-                        .background(BorderBeige.copy(alpha = 0.5f))
+                        .background(BorderBeige.copy(alpha = 0.6f))
                 )
             }
         },
@@ -193,8 +348,7 @@ fun SimpleNoteApp(viewModel: MainViewModel) {
             NavigationBar(
                 containerColor = CardSurface,
                 tonalElevation = 0.dp,
-                modifier = Modifier
-                    .background(BorderBeige)
+                modifier = Modifier.background(BorderBeige)
             ) {
                 AppTab.values().forEach { tab ->
                     val isSelected = currentTab == tab
@@ -202,9 +356,7 @@ fun SimpleNoteApp(viewModel: MainViewModel) {
                     val activeIndicator = if (currentSection == AppSection.INCOME) EmeraldLight else TerracottaLight
                     NavigationBarItem(
                         selected = isSelected,
-                        onClick = {
-                            currentTab = tab
-                        },
+                        onClick = { currentTab = tab },
                         icon = {
                             Icon(
                                 imageVector = tab.icon,
@@ -258,12 +410,8 @@ fun SimpleNoteApp(viewModel: MainViewModel) {
                         categories = categories,
                         activeSection = currentSection,
                         onExpenseClick = { viewModel.editingExpense.value = it },
-                        onAddExpenseForDate = { date ->
-                            viewModel.openAddExpense(date)
-                        },
-                        onAddIncomeForDate = { date ->
-                            viewModel.openAddIncome(date)
-                        }
+                        onAddExpenseForDate = { date -> viewModel.openAddExpense(date) },
+                        onAddIncomeForDate = { date -> viewModel.openAddIncome(date) }
                     )
                 }
                 AppTab.STATS -> {
@@ -273,49 +421,60 @@ fun SimpleNoteApp(viewModel: MainViewModel) {
                         budgetConfig = budgetConfig,
                         activeSection = currentSection,
                         onExpenseClick = { viewModel.editingExpense.value = it },
-                        onSaveBudgetConfig = { updatedConfig ->
-                            viewModel.saveBudgetConfig(updatedConfig)
-                        }
+                        onSaveBudgetConfig = { updatedConfig -> viewModel.saveBudgetConfig(updatedConfig) }
                     )
                 }
                 AppTab.SETTINGS -> {
-                        SettingsScreen(
-                            totalRecords = expenses.size,
-                            cloudUrl = cloudUrl,
-                            isAutoSyncEnabled = isAutoSyncEnabled,
-                            lastSyncStatus = lastSyncStatus,
-                            hasDeletePassword = viewModel.hasDeletePassword(),
-                            onSaveCloudUrl = { viewModel.setCloudUrl(it) },
-                            onToggleAutoSync = { viewModel.setAutoSyncEnabled(it) },
-                            onTestConnection = { viewModel.testConnection(it) },
-                            onOpenCategoryManager = { viewModel.isCategoryManagerOpen.value = true },
-                            onExportJson = { viewModel.getExportJson() },
-                            onImportJson = { viewModel.importBackup(it) },
-                            onSyncServer = { viewModel.syncWithServer(it) },
-                            onSetDeletePassword = { viewModel.setDeletePassword(it) },
-                            onVerifyDeletePassword = { viewModel.verifyDeletePassword(it) },
-                            onChangeDeletePassword = { oldPass, newPass -> viewModel.changeDeletePassword(oldPass, newPass) },
-                            onResetData = { viewModel.clearAllData() }
-                        )
-                    }
+                    SettingsScreen(
+                        userProfile = userProfile,
+                        totalRecords = expenses.size,
+                        syncState = syncState,
+                        dirtyCount = dirtyCount,
+                        isLiveSupabase = viewModel.isLiveSupabaseMode,
+                        themeMode = themeMode,
+                        hasPinLock = hasPinLock,
+                        isBiometricEnabled = isBiometricEnabled,
+                        deviceSessions = deviceSessions,
+                        currentDeviceId = viewModel.currentDeviceId,
+                        adminStats = adminStats,
+                        onUploadAvatar = { viewModel.uploadAvatar(it) },
+                        onUpdateDisplayName = { viewModel.updateDisplayName(it) },
+                        onSyncNow = { viewModel.syncNow(isSilent = false) },
+                        onOpenCategoryManager = { viewModel.isCategoryManagerOpen.value = true },
+                        onOpenBudgetManager = { viewModel.isBudgetManagerOpen.value = true },
+                        onSelectThemeMode = { viewModel.setThemeMode(it) },
+                        onStartPinSetup = { viewModel.startPinSetup() },
+                        onStartPinChange = { viewModel.startPinChange() },
+                        onStartPinDisable = { viewModel.startPinDisable() },
+                        onToggleBiometric = { viewModel.setBiometricEnabled(it) },
+                        onRefreshDevices = { viewModel.refreshDeviceSessions() },
+                        onRevokeDevice = { viewModel.revokeDeviceSession(it) },
+                        onRevokeAllOtherDevices = { viewModel.revokeAllOtherDevices() },
+                        onChangeAccountPassword = { c, n -> viewModel.changeAccountPassword(c, n) },
+                        onVerifyAccountPassword = { viewModel.verifyAccountPassword(it) },
+                        onExportJson = { viewModel.getExportJson() },
+                        onImportJson = { viewModel.importBackup(it) },
+                        onRefreshAdminStats = { viewModel.refreshAdminStats() },
+                        onLogout = { viewModel.logoutAndWipeLocal() },
+                        onClearAllTransactions = { viewModel.clearAllTransactions() },
+                        onDeleteAccount = { viewModel.deleteAccountPermanently() }
+                    )
                 }
+            }
 
-            // Bottom Toast Notification floating above NavigationBar
             BottomFloatingToastCard(
                 toast = toastMessage,
                 onDismiss = { viewModel.dismissToast() },
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 12.dp)
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 8.dp)
             )
         }
 
-        // Add Transaction Sheet (Expense or Income)
         if (isAddSheetOpen) {
             val targetAddDate by viewModel.targetAddDate.collectAsState()
             val addMode by viewModel.addMode.collectAsState()
-            val expenseCategories by viewModel.expenseCategories.collectAsState()
-            val incomeCategories by viewModel.incomeCategories.collectAsState()
             val activeCategories = if (addMode == "income") incomeCategories else expenseCategories
 
             AddExpenseSheet(
@@ -330,13 +489,10 @@ fun SimpleNoteApp(viewModel: MainViewModel) {
                 onSaveBookmark = { title, amount, category, note, type ->
                     viewModel.addBookmark(title, amount, category, note, type)
                 },
-                onDeleteBookmark = { bmId ->
-                    viewModel.deleteBookmark(bmId)
-                }
+                onDeleteBookmark = { bmId -> viewModel.deleteBookmark(bmId) }
             )
         }
 
-        // Edit Expense Sheet
         editingExpense?.let { expenseToEdit ->
             val relevantCategories = if (expenseToEdit.type == "income") {
                 categories.filter { it.type == "income" }
@@ -347,26 +503,37 @@ fun SimpleNoteApp(viewModel: MainViewModel) {
                 expense = expenseToEdit,
                 categories = relevantCategories.ifEmpty { categories },
                 onDismiss = { viewModel.editingExpense.value = null },
-                onSaveEdit = { updated ->
-                    viewModel.updateExpense(updated)
-                },
-                onDeleteExpense = { toDelete ->
-                    viewModel.deleteExpense(toDelete)
-                }
+                onSaveEdit = { updated -> viewModel.updateExpense(updated) },
+                onDeleteExpense = { toDelete -> viewModel.deleteExpense(toDelete) }
             )
         }
 
-        // Category Manager Dialog
         if (isCategoryManagerOpen) {
             CategoryManagerDialog(
                 categories = categories,
                 onDismiss = { viewModel.isCategoryManagerOpen.value = false },
-                onAddCategory = { name, icon, type ->
-                    viewModel.addCategory(name, icon, type)
-                },
-                onDeleteCategory = { cat ->
-                    viewModel.deleteCategory(cat)
+                onAddCategory = { name, icon, type -> viewModel.addCategory(name, icon, type) },
+                onDeleteCategory = { cat -> viewModel.deleteCategory(cat) }
+            )
+        }
+
+        if (isBudgetManagerOpen) {
+            BudgetManagerDialog(
+                currentConfig = budgetConfig,
+                expenseCategories = expenseCategories,
+                onDismiss = { viewModel.isBudgetManagerOpen.value = false },
+                onSave = { updated ->
+                    viewModel.saveBudgetConfig(updated)
+                    viewModel.isBudgetManagerOpen.value = false
                 }
+            )
+        }
+
+        if (legacyRecordCount > 0) {
+            LegacyMigrationDialog(
+                recordCount = legacyRecordCount,
+                onMigrate = { viewModel.migrateLegacyDataToAccount() },
+                onDiscard = { viewModel.discardLegacyData() }
             )
         }
     }

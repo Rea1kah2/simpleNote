@@ -95,9 +95,9 @@ fun DonutChart(
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                text = "TOTAL",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
+                text = "Total",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
                 color = StoneMuted
             )
             Text(

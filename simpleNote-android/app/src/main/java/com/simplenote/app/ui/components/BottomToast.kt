@@ -56,8 +56,8 @@ fun BottomFloatingToastCard(
 ) {
     AnimatedVisibility(
         visible = toast != null,
-        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+        enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
+        exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
         modifier = modifier
     ) {
         if (toast == null) return@AnimatedVisibility
@@ -115,10 +115,10 @@ fun BottomFloatingToastCard(
                     )
                 }
 
-                // Close button
+                // Close button (44dp accessible touch target)
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
                         .clickable { onDismiss() },
                     contentAlignment = Alignment.Center
